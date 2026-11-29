@@ -2,14 +2,14 @@ import http from "node:http";
 import { env } from "cloudflare:workers";
 import { httpServerHandler } from "cloudflare:node";
 import { data_to_sql } from "./communication/recieve.js";
-import { authLoginApp, authRegister } from "./local/auth.ts";
+import { authLoginApp, authLoginHub, authRegister } from "./local/auth.ts";
 import { hyperdriveConnectionTest } from "./communication/health.ts"
 
 const server = http.createServer(async (req, res) => {
     try {
         const url = new URL(req.url ?? "/", "https://mitm.local");
         const path = url.pathname;
-        
+
         if (path === "/health") { // later uitbreiden naar testen verbinding met sql function
             if (req.method !== "GET") {
                 res.writeHead(405, { "Content-Type": "application/json" });
@@ -22,7 +22,7 @@ const server = http.createServer(async (req, res) => {
             }
         }
 
-        if (path === "/auth/login") {
+        if (path === "/auth/login/user") {
             if (req.method !== "POST") {
                 res.writeHead(405, { "Content-Type": "application/json" });
                 res.end(JSON.stringify({ status: "Wrong methode you dumb fuck XD" }));
@@ -32,18 +32,28 @@ const server = http.createServer(async (req, res) => {
                 return;
             }
 
+        } else if (path === "/auth/login/hub") {
+            if (req.method !== "POST") {
+                res.writeHead(405, { "Content-Type": "application/json" });
+                res.end(JSON.stringify({ status: "Wrong methode you dumb fuck XD" }));
+                return;
+            } else {
+                await authLoginHub(req,res,env);
+                return;
+            }
+
         } else if (path === "/auth/register") {
             if (req.method !== "POST") {
                 res.writeHead(405, { "Content-Type": "application/json" });
                 res.end(JSON.stringify({ status: "Wrong methode you dumb fuck XD" }));
                 return;
             } else {
-            await authRegister(req,res,env);
-            return;
+                await authRegister(req,res,env);
+                return;
             };
         } else if (path === "/auth") {
             res.writeHead(404, { "Content-Type": "application/json" });
-            res.end(JSON.stringify({ error: "Expected /auth/login or /auth/register." }));
+            res.end(JSON.stringify({ error: "Expected /auth/login/user, /auth/login/hub or /auth/register." }));
             return;
         }
 
