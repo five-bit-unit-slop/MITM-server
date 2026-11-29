@@ -13,7 +13,7 @@ export async function sha256hasher(input) {
 };
 
 export async function passhasher(input) { //trust the process i guess?
-    return await hashPassword(input);
+    return await hashPassword(input); // so tl;dr the hasing gets done by better-auth/utils/password, https://github.com/better-auth/utils. encryption is scrypt.
 };
 
 export async function passverify(input, hash) { // Verify password against stored hash

@@ -1,8 +1,7 @@
-
 import { readBody } from "../local/readBody";
 import { passverify, sha256hasher } from "../local/hasher.js"
 
-export async function authLogin(req,res,env) {
+export async function authLoginApp(req,res,env) {
     const allowLogin = await env.SETTINGS.get("allow_login");
     if (allowLogin !== "true") {
         res.writeHead(401, {"Content-Type": "application/json"});
@@ -94,14 +93,113 @@ export async function authLogin(req,res,env) {
     }
 };
 
+export async function authLoginHub(req,res,env) {
+    let allowLogin;
+
+    try {
+        allowLogin = await env.SETTINGS.get("allow_login");
+    } catch (e) {
+        console.error("Login: Settings lookup failed:", e);
+        res.writeHead(500, {"Content-Type": "application/json"});
+        res.end(JSON.stringify({error: "Internal server error."}));
+        return;
+    }
+
+    if (allowLogin !== "true") {
+        res.writeHead(401, {"Content-Type": "application/json"});
+        res.end(JSON.stringify({auth: "Login is disabled at this moment."}));
+        return;
+    }
+
+    // Validate bearer token
+    const authHeader = req.headers.authorization;
+
+    if (!authHeader || !authHeader.startsWith("Bearer ")) {
+        res.writeHead(401, {"Content-Type": "application/json"});
+        res.end(JSON.stringify({auth: "Missing or invalid Authorization header."}));
+        return;
+    }
+
+    const token = authHeader.slice(7);
+
+    if (!/^5bus_u_[0-9a-f]{64}$/.test(token)) {
+        res.writeHead(401, {"Content-Type": "application/json"});
+        res.end(JSON.stringify({auth: "Invalid bearer token."}));
+        return;
+    }
+
+    // Hash and validate user session
+    let tokenHash;
+    let user;
+
+    try {
+        tokenHash = await sha256hasher(token);
+
+        user = await env.smart_system_identity
+        .prepare("SELECT user_id FROM UserSessions WHERE token_hash = ? AND expires_at > ? LIMIT 1;")
+        .bind(tokenHash, new Date().toISOString())
+        .first();
+    } catch (e) {
+        console.error("Login: Session lookup failed:", e);
+        res.writeHead(500, {"Content-Type": "application/json"});
+        res.end(JSON.stringify({error: "Internal server error."}));
+        return;
+    }
+
+    if (!user) {
+        res.writeHead(401, {"Content-Type": "application/json"});
+        res.end(JSON.stringify({auth: "Invalid, expired or revoked user session."}));
+        return;
+    }
+
+    // Generate gateway credentials
+    const gatewayId = crypto.randomUUID();
+    const token4Hub = generateToken("hub");
+
+    // Hash hub token
+    let hubTokenHash;
+
+    try {
+        hubTokenHash = await sha256hasher(token4Hub);
+    } catch (e) {
+        console.error("Login: Hub token hashing failed:", e);
+        res.writeHead(500, {"Content-Type": "application/json"});
+        res.end(JSON.stringify({error: "Internal server error."}));
+        return;
+    }
+
+    // Save gateway credentials
+    try {
+        await env.smart_system_identity
+        .prepare("INSERT INTO GatewayCredentials (gateway_id, owner_user_id, token_hash) VALUES (?, ?, ?);")
+        .bind(gatewayId, user.user_id, hubTokenHash)
+        .run();
+    } catch (e) {
+        console.error("Login: Gateway registration failed:", e);
+        res.writeHead(500, {"Content-Type": "application/json"});
+        res.end(JSON.stringify({error: "Gateway registration failed."}));
+        return;
+    }
+
+    // Return original token to hub
+    res.writeHead(200, {"Content-Type": "application/json"});
+    res.end(JSON.stringify({
+        status: "ok",
+        gateway_id: gatewayId,
+        token: token4Hub
+    }));
+}
+
 export async function authRegister(req,res,env) {
     const allowRegistration = await env.SETTINGS.get("allow_registration");
     if (allowRegistration === "true") {
         res.writeHead(200, {"Content-Type": "application/json"});
         res.end(JSON.stringify({auth:"ok"}));
+        return;
     } else {
         res.writeHead(423, {"Content-Type": "application/json"});
         res.end(JSON.stringify({auth:"Register is disabled at this moment."}))
+        return;
     }
 }
 

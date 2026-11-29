@@ -2,7 +2,8 @@ import http from "node:http";
 import { env } from "cloudflare:workers";
 import { httpServerHandler } from "cloudflare:node";
 import { data_to_sql } from "./communication/recieve.js";
-import { authLogin, authRegister } from "./local/auth.ts";
+import { authLoginApp, authRegister } from "./local/auth.ts";
+import { hyperdriveConnectionTest } from "./communication/health.ts"
 
 const server = http.createServer(async (req, res) => {
     try {
@@ -13,24 +14,33 @@ const server = http.createServer(async (req, res) => {
             if (req.method !== "GET") {
                 res.writeHead(405, { "Content-Type": "application/json" });
                 res.end(JSON.stringify({ status: "Wrong methode you dumb fuck XD" }));
+                return;
             } else {
                 res.writeHead(200, { "Content-Type": "application/json" });
-                res.end(JSON.stringify({ status: "ok" }));
+                res.end(JSON.stringify(`{ status: "ok", hyperdrive: ${hyperdriveConnectionTest(env)}}`));
+                return;
             }
-            return;
         }
 
         if (path === "/auth/login") {
             if (req.method !== "POST") {
                 res.writeHead(405, { "Content-Type": "application/json" });
                 res.end(JSON.stringify({ status: "Wrong methode you dumb fuck XD" }));
+                return;
             } else {
-                await authLogin(req,res,env);
+                await authLoginApp(req,res,env);
+                return;
             }
-            return;
+
         } else if (path === "/auth/register") {
+            if (req.method !== "POST") {
+                res.writeHead(405, { "Content-Type": "application/json" });
+                res.end(JSON.stringify({ status: "Wrong methode you dumb fuck XD" }));
+                return;
+            } else {
             await authRegister(req,res,env);
             return;
+            };
         } else if (path === "/auth") {
             res.writeHead(404, { "Content-Type": "application/json" });
             res.end(JSON.stringify({ error: "Expected /auth/login or /auth/register." }));
@@ -55,7 +65,7 @@ const server = http.createServer(async (req, res) => {
         }
 
         //legacy stuff
-        if (path.startsWith("/legacy/")) {
+        if (path.startsWith("/legacy/") || path === "/legacy") {
             res.writeHead(404, {"Content-Type": "application/json"});
             res.end(JSON.stringify({error: "This endpoint has been deprecated and is no longer available."}));
             return;
