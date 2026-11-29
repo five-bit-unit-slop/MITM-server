@@ -27,11 +27,11 @@ D1 is the source of truth for identity. TiDB does not contain users in the targe
 
 | Route | Method | Status |
 |-------|--------|--------|
-| `/health` | GET | Returns HTTP 200. Body is a JSON-encoded string `{ status: "ok", hyperdrive: <200 or 500> }`; the number is the result of `SELECT 1` against the D1 binding. |
+| `/health` | GET | Returns HTTP 200. Body is a JSON-encoded string `{ status: "ok", hyperdrive: [object Promise] }`. The handler calls `hyperdriveConnectionTest(env)` without `await`, so the Promise is stringified instead of its result. The underlying check runs `SELECT 1` against the D1 binding. TiDB is not checked. |
 | `/auth/login/user` | POST | Implemented. Checks `allow_login`, verifies credentials against D1 `Users`, creates a user session. |
 | `/auth/login/hub` | POST | Implemented. Checks `allow_login`, requires a valid user session Bearer token, creates a gateway in D1 and TiDB. |
 | `/auth/register` | POST | Stub. Checks `allow_registration` and returns 200 or 423. |
-| `/auth` | GET | Returns 404 with a pointer to `/auth/login/user`, `/auth/login/hub` and `/auth/register`. |
+| `/auth` | any | Returns 404 with a pointer to `/auth/login/user`, `/auth/login/hub` and `/auth/register`, regardless of HTTP method. |
 | `/api/sensor-data` | POST | Checks `allow_sensor_receiving`, requires a non-empty Bearer token, runs `SELECT * FROM pg_tables`, returns the rows. No insert. The token is not validated against D1. |
 | `/legacy/*` | - | Returns 404. |
 
@@ -117,7 +117,7 @@ No body is parsed and no user is inserted.
 | `last_seen_at` | TEXT | NULL |
 | `is_active` | INTEGER | DEFAULT 1, CHECK(0,1) |
 
-`GatewayCredentials.gateway_id` must match `gateways.id` in TiDB. The Worker validates this link. There is no SQL foreign key between D1 and TiDB.
+`GatewayCredentials.gateway_id` is used as `gateways.id` in TiDB during hub registration. The Worker creates matching rows with the same UUID, but does not independently validate the relationship afterward. There is no SQL foreign key between D1 and TiDB.
 
 ## Token Format
 
@@ -174,7 +174,7 @@ KV settings in the `SETTINGS` binding:
 - [x] `GET /auth` returns 404 with a pointer to the auth routes.
 - [x] `loginValidation()` implemented for user and hub tokens.
 - [ ] User registration: parse the body, hash the password, insert the user.
-- [ ] Apply `loginValidation()` to protected endpoints such as `/api/sensor-data`.
+- [ ] Apply `loginValidation()` to protected endpoints such as `/api/sensor-data` to validate opaque bearer tokens.
 - [ ] Gateway sensor authentication on `/api/sensor-data` (currently only a non-empty Bearer check).
 - [ ] Insert sensor data into TiDB `measurements`.
 - [ ] Enforce the unique `request_id` constraint in the insert path.
@@ -185,9 +185,8 @@ KV settings in the `SETTINGS` binding:
 - [ ] Scrypt benchmark within Workers CPU and memory limits.
 - [ ] Timing-safe password comparison review.
 - [ ] Remove the legacy TiDB `users` table and `gateways.owner_user_id`.
+- [ ] Fix `/health` to await the database check and return its result.
 - [ ] Make `/health` check TiDB connectivity.
-- [ ] Handle the session token on protected endpoints.
-- [ ] Implement JWT or session-token validation on protected endpoints.
 
 ## Security
 
