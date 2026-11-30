@@ -2,6 +2,7 @@ import http from "node:http";
 import { env } from "cloudflare:workers";
 import { httpServerHandler } from "cloudflare:node";
 import { data_to_sql } from "./communication/recieve.js";
+import { sql_to_data } from "./communication/send.js";
 import { authLoginApp, authLoginHub, authRegister } from "./local/auth.ts";
 import { hyperdriveConnectionTest } from "./communication/health.ts"
 
@@ -10,14 +11,14 @@ const server = http.createServer(async (req, res) => {
         const url = new URL(req.url ?? "/", "https://mitm.local");
         const path = url.pathname;
 
-        if (path === "/health") { // later uitbreiden naar testen verbinding met sql function
+        if (path === "/health") {
             if (req.method !== "GET") {
                 res.writeHead(405, { "Content-Type": "application/json" });
                 res.end(JSON.stringify({ status: "Wrong methode you dumb fuck XD" }));
                 return;
             } else {
                 res.writeHead(200, { "Content-Type": "application/json" });
-                res.end(JSON.stringify(`{ status: "ok", hyperdrive: ${hyperdriveConnectionTest(env)}}`));
+                res.end(JSON.stringify(`{ status: "ok", hyperdrive: ${await hyperdriveConnectionTest(env)}}`));
                 return;
             }
         }
@@ -65,6 +66,23 @@ const server = http.createServer(async (req, res) => {
             } else {
                 try {
                     await data_to_sql(req,res,env);
+                    return;
+                } catch {
+                    res.writeHead(500, {"Content-Type": "application/json"});
+                    res.end(JSON.stringify({error: "Internal server error"}));
+                    return;
+                };
+            }
+        }
+
+        if (path === "/api/get-data") {
+            if (req.method !== "POST") {
+                res.writeHead(405, {"Content-Type": "application/json"});
+                res.end(JSON.stringify({error:"Wrong methode dipshit :)"}));
+                return;
+            } else {
+                try {
+                    await sql_to_data(req,res,env);
                     return;
                 } catch {
                     res.writeHead(500, {"Content-Type": "application/json"});
