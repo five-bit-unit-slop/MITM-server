@@ -65,8 +65,8 @@ export async function sql_to_data(req, res, env) {
     let gatewayCredential;
     try {
         gatewayCredential = await env.smart_system_identity
-            .prepare("SELECT gateway_id FROM GatewayCredentials WHERE owner_user_id = ? AND is_active = 1 LIMIT 1;")
-            .bind(loginData.user_id)
+            .prepare("SELECT gateway_id FROM GatewayCredentials WHERE owner_user_id = ? AND gateway_id = ? AND is_active = 1 LIMIT 1;")
+            .bind(loginData.user_id, reqData.gateway_id)
             .first();
     } catch (e) {
         console.error("Sensor reading: Gateway lookup failed:", e);
@@ -88,8 +88,7 @@ export async function sql_to_data(req, res, env) {
     try {
         await client.connect();
 
-        // Check gateway
-        const gateway = await client.query(
+        const gateway = await client.query(// Check gateway
             "SELECT id FROM gateways WHERE id = $1 AND is_active = TRUE",
             [gatewayCredential.gateway_id]
         );
@@ -100,8 +99,7 @@ export async function sql_to_data(req, res, env) {
             return;
         }
 
-        // Find device
-        const device = await client.query(
+        const device = await client.query( // Find device
             "SELECT id FROM devices WHERE name = $1 AND gateway_id = $2 AND is_active = TRUE",
             [reqData.device.id, gatewayCredential.gateway_id]
         );
@@ -115,8 +113,7 @@ export async function sql_to_data(req, res, env) {
         const deviceId = device.rows[0].id;
 
         if (reqData.action === "sensor.measurement") {
-            // Get measurements
-            const measurements = await client.query(
+            const measurements = await client.query( //chatgpt helped me here
                 `SELECT m.id, s.name AS sensor, s.sensor_type, m.value, m.unit, m.measured_at, m.received_at
                 FROM measurements m
                 JOIN sensors s ON m.sensor_id = s.id
@@ -134,8 +131,7 @@ export async function sql_to_data(req, res, env) {
             return;
         }
 
-        if (reqData.action === "sensor.alert") {
-            // Get alerts
+        if (reqData.action === "sensor.alert") { // Get alerts
             const alerts = await client.query(
                 `SELECT a.id, s.name AS sensor, a.alert_type, a.description, a.severity, a.created_at, a.is_resolved, a.resolved_at
                 FROM alerts a
