@@ -11,14 +11,14 @@ const server = http.createServer(async (req, res) => {
         const url = new URL(req.url ?? "/", "https://mitm.local");
         const path = url.pathname;
 
-        if (path === "/health") {
+        if (path === "/health") { // later uitbreiden naar testen verbinding met sql function
             if (req.method !== "GET") {
                 res.writeHead(405, { "Content-Type": "application/json" });
                 res.end(JSON.stringify({ status: "Wrong methode you dumb fuck XD" }));
                 return;
             } else {
                 res.writeHead(200, { "Content-Type": "application/json" });
-                res.end(JSON.stringify(`{ status: "ok", hyperdrive: ${await hyperdriveConnectionTest(env)}}`));
+                res.end(JSON.stringify({ status: "ok", hyperdrive: await hyperdriveConnectionTest(env) }));
                 return;
             }
         }

@@ -48,7 +48,7 @@ export async function data_to_sql(req, res, env) {
         return;
     };
 
-    if (!reqData || reqData.version !== "1.0" || reqData.action !== "sensor.measurement" || !reqData.device?.id || !reqData.payloads || typeof reqData.payloads !== "object") {
+    if (!reqData || reqData.version !== "1.0" || reqData.action !== "sensor.measurement" || !reqData.request_id || !reqData.timestamp || !reqData.device?.id || !reqData.payloads || typeof reqData.payloads !== "object") {
         res.writeHead(400, {"Content-Type": "application/json"});
         res.end(JSON.stringify({error: "Invalid request body."}));
         return;
