@@ -159,9 +159,10 @@ export async function data_to_sql(req, res, env) {
             // Insert measurement
             await client.query(
                 `INSERT INTO measurements
-                (sensor_id, request_id, value, unit, measured_at)
-                VALUES ($1, $2, $3, $4, $5)`,
+                (id, sensor_id, request_id, value, unit, measured_at)
+                VALUES ($1, $2, $3, $4, $5, $6)`,
                 [
+                    crypto.randomUUID(),
                     sensorId,
                     reqData.request_id,
                     value,
