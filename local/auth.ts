@@ -1,5 +1,5 @@
 import { readBody } from "../local/readBody";
-import { passverify, sha256hasher } from "../local/hasher.js";
+import { passhasher, passverify, sha256hasher } from "../local/hasher.js";
 import { Client } from "pg";
 
 export async function authLoginApp(req,res,env) {
@@ -321,15 +321,96 @@ export async function authRegister(req,res,env) {
         return;
     }
 
-    if (allowRegistration === "true") {
-        res.writeHead(200, {"Content-Type": "application/json"});
-        res.end(JSON.stringify({auth:"ok"}));
-        return;
-    } else {
+    if (allowRegistration !== "true") {
         res.writeHead(423, {"Content-Type": "application/json"});
         res.end(JSON.stringify({auth:"Register is disabled at this moment."}));
         return;
     }
+
+    let body;
+    let data;
+    try {
+        body = await readBody(req);
+        data = JSON.parse(body);
+    } catch (e) {
+        console.error("Register: Request body parsing failed:", e);
+        res.writeHead(400, {"Content-Type": "application/json"});
+        res.end(JSON.stringify({auth: "Malformed request body."}));
+        return;
+    }
+
+    if (data === null || typeof data !== "object" || Array.isArray(data)) {
+        res.writeHead(400, {"Content-Type": "application/json"});
+        res.end(JSON.stringify({error: "Request body must be a JSON object."}));
+        return;
+    }
+
+    if (typeof data.username !== "string" || typeof data.password !== "string") {
+        res.writeHead(400, {"Content-Type": "application/json"});
+        res.end(JSON.stringify({error: "Username and password must be strings."}));
+        return;
+    }
+
+    if (data.username.length === 0 || data.password.length === 0) {
+        res.writeHead(400, {"Content-Type": "application/json"});
+        res.end(JSON.stringify({error: "Username and password cannot be empty."}));
+        return;
+    }
+
+    if (data.username.length > 255 || data.password.length > 255) {
+        res.writeHead(400, {"Content-Type": "application/json"});
+        res.end(JSON.stringify({error: "Username and password must not exceed 255 characters."}));
+        return;
+    }
+
+    let existingUser;
+    try {
+        existingUser = await env.smart_system_identity
+            .prepare("SELECT ID FROM Users WHERE username = ? LIMIT 1;")
+            .bind(data.username)
+            .first();
+    } catch (e) {
+        console.error("Register: D1 username lookup failed:", e);
+        res.writeHead(500, {"Content-Type": "application/json"});
+        res.end(JSON.stringify({error: "Internal server error."}));
+        return;
+    }
+
+    if (existingUser) {
+        res.writeHead(409, {"Content-Type": "application/json"});
+        res.end(JSON.stringify({error: "Username already exists."}));
+        return;
+    }
+
+    let passwordHash;
+    try {
+        passwordHash = await passhasher(data.password);
+    } catch (e) {
+        console.error("Register: Password hashing failed:", e);
+        res.writeHead(500, {"Content-Type": "application/json"});
+        res.end(JSON.stringify({error: "Internal server error."}));
+        return;
+    }
+
+    const userId = crypto.randomUUID();
+
+    try {
+        await env.smart_system_identity
+            .prepare("INSERT INTO Users (ID, username, password_hash) VALUES (?, ?, ?);")
+            .bind(userId, data.username, passwordHash)
+            .run();
+    } catch (e) {
+        console.error("Register: User creation failed:", e);
+        res.writeHead(500, {"Content-Type": "application/json"});
+        res.end(JSON.stringify({error: "Internal server error."}));
+        return;
+    }
+
+    res.writeHead(200, {"Content-Type": "application/json"});
+    res.end(JSON.stringify({
+        status: "ok",
+        user_id: userId
+    }));
 }
 
 

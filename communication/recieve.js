@@ -48,7 +48,7 @@ export async function data_to_sql(req, res, env) {
         return;
     };
 
-    if (!reqData || reqData.version !== "1.0" || reqData.action !== "sensor.measurement" || !reqData.request_id || !reqData.timestamp || !reqData.device?.id || !reqData.payloads || typeof reqData.payloads !== "object") {
+    if (!reqData || reqData.version !== "1.0" || (reqData.action !== "sensor.measurement" && reqData.action !== "sensor.alert") || !reqData.request_id || !reqData.timestamp || !reqData.device?.id || !reqData.payloads || typeof reqData.payloads !== "object") {
         res.writeHead(400, {"Content-Type": "application/json"});
         res.end(JSON.stringify({error: "Invalid request body."}));
         return;
@@ -109,66 +109,117 @@ export async function data_to_sql(req, res, env) {
         let received = 0;
         let duplicates = 0;
 
-        for (const payload of Object.values(reqData.payloads)) {
-            const value = Number(payload.value);
+        if (reqData.action === "sensor.measurement") {
+            for (const payload of Object.values(reqData.payloads)) {
+                const value = Number(payload.value);
 
-            if (!payload.sensor ||!Number.isFinite(value) ||!payload.unit) {
-                throw new Error("Invalid measurement payload.");
+                if (!payload.sensor ||!Number.isFinite(value) ||!payload.unit) {
+                    throw new Error("Invalid measurement payload.");
+                }
+
+                // Find sensor
+                const sensor = await client.query(
+                    "SELECT id, unit FROM sensors WHERE name = $1 AND device_id = $2 AND is_active = TRUE",
+                    [payload.sensor, deviceId]
+                );
+
+                if (sensor.rows.length === 0) {
+                    throw new Error(`Sensor ${payload.sensor} does not exist.`);
+                }
+
+                const sensorId = sensor.rows[0].id;
+
+                if (sensor.rows[0].unit !== payload.unit) {
+                    throw new Error(`Invalid unit for sensor ${payload.sensor}.`);
+                }
+
+                // Check for duplicates
+                const duplicate = await client.query(
+                    "SELECT id FROM measurements WHERE request_id = $1 AND sensor_id = $2",
+                    [reqData.request_id, sensorId]
+                );
+
+                console.log("Duplicate check:", duplicate.rows.length);
+
+                if (duplicate.rows.length > 0) {
+                    duplicates++;
+                    continue;
+                }
+
+                // Insert measurement
+                await client.query(
+                    `INSERT INTO measurements
+                    (id, sensor_id, request_id, value, unit, measured_at)
+                    VALUES ($1, $2, $3, $4, $5, $6)`,
+                    [
+                        crypto.randomUUID(),
+                        sensorId,
+                        reqData.request_id,
+                        value,
+                        payload.unit,
+                        reqData.timestamp
+                    ]
+                );
+
+                received++;
             }
 
-            // Find sensor
-            const sensor = await client.query(
-                "SELECT id, unit FROM sensors WHERE name = $1 AND device_id = $2 AND is_active = TRUE",
-                [payload.sensor, deviceId]
-            );
-
-            if (sensor.rows.length === 0) {
-                throw new Error(`Sensor ${payload.sensor} does not exist.`);
-            }
-
-            const sensorId = sensor.rows[0].id;
-
-            if (sensor.rows[0].unit !== payload.unit) {
-                throw new Error(`Invalid unit for sensor ${payload.sensor}.`);
-            }
-
-            // Check for duplicates
-            const duplicate = await client.query(
-                "SELECT id FROM measurements WHERE request_id = $1 AND sensor_id = $2",
-                [reqData.request_id, sensorId]
-            );
-
-            console.log("Duplicate check:", duplicate.rows.length);
-
-            if (duplicate.rows.length > 0) {
-                duplicates++;
-                continue;
-            }
-
-            // Insert measurement
-            await client.query(
-                `INSERT INTO measurements
-                (id, sensor_id, request_id, value, unit, measured_at)
-                VALUES ($1, $2, $3, $4, $5, $6)`,
-                [
-                    crypto.randomUUID(),
-                    sensorId,
-                    reqData.request_id,
-                    value,
-                    payload.unit,
-                    reqData.timestamp
-                ]
-            );
-
-            received++;
+            res.writeHead(200, {"Content-Type": "application/json"});
+            res.end(JSON.stringify({
+                status: "received",
+                measurements_received: received,
+                duplicates_skipped: duplicates
+            }));
+            return;
         }
 
-        res.writeHead(200, {"Content-Type": "application/json"});
-        res.end(JSON.stringify({
-            status: "received",
-            measurements_received: received,
-            duplicates_skipped: duplicates
-        }));
+        if (reqData.action === "sensor.alert") {
+            for (const payload of Object.values(reqData.payloads)) {
+                if (!payload.alert_type || !payload.severity || !["info", "warning", "critical"].includes(payload.severity)) {
+                    throw new Error("Invalid alert payload.");
+                }
+
+                let sensorId = null;
+
+                if (payload.sensor) {
+                    const sensor = await client.query(
+                        "SELECT id FROM sensors WHERE name = $1 AND device_id = $2 AND is_active = TRUE",
+                        [payload.sensor, deviceId]
+                    );
+
+                    if (sensor.rows.length === 0) {
+                        throw new Error(`Sensor ${payload.sensor} does not exist.`);
+                    }
+
+                    sensorId = sensor.rows[0].id;
+                }
+
+                // Insert alert
+                await client.query(
+                    `INSERT INTO alerts
+                    (id, device_id, sensor_id, alert_type, description, severity, created_at)
+                    VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+                    [
+                        crypto.randomUUID(),
+                        deviceId,
+                        sensorId,
+                        payload.alert_type,
+                        payload.description ?? null,
+                        payload.severity,
+                        reqData.timestamp
+                    ]
+                );
+
+                received++;
+            }
+
+            res.writeHead(200, {"Content-Type": "application/json"});
+            res.end(JSON.stringify({
+                status: "received",
+                alerts_received: received
+            }));
+            return;
+        }
 
     } catch (e) {
         console.error("Sensor receiving:", e);
