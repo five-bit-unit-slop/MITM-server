@@ -269,7 +269,7 @@ export async function loginValidation(env,input) {
         throw new Error("401");
     }
 
-    const result = await env.smart_system_identity
+    const result = await env.smart_system_identity // D1
         .prepare(`SELECT * FROM ${tokenType} WHERE token_hash = ?;`) //no sql injection because the client cannot modify tokenType
         .bind(tokenHash)
         .first();
