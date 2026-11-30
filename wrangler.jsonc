@@ -9,15 +9,6 @@
 	"assets": {
 		"directory": "./public"
 	},
-	"vars": {
-		"_Comment": "behind a whitelist so don't even try! >:(. ANYWAY: legacy shit, so will be removed shortly.",
-		"AZURE_DB_BRIDGE_URL": "https://smartsystem-db-bridge-dxfhcce6dvesf4dj.swedencentral-01.azurewebsites.net",
-		"DB_HOST": "smart-system.database.windows.net",
-		"DB_PORT": "1433",
-		"DB_NAME": "SmartSystemDB",
-		"DB_USER": "WorkerService",
-		"DB_ENCRYPT": "true"
-	},
 	"observability": {
 		"enabled": true
 	},
