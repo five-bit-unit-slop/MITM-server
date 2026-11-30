@@ -1,4 +1,3 @@
-
 import { Client } from "pg";
 import { loginValidation } from "../local/auth.ts";
 import { readBody } from "../local/readBody.ts";
@@ -49,14 +48,7 @@ export async function data_to_sql(req, res, env) {
         return;
     };
 
-    if (
-        !reqData ||
-        reqData.version !== "1.0" ||
-        reqData.action !== "sensor.measurement" ||
-        !reqData.device?.id ||
-        !reqData.payloads ||
-        typeof reqData.payloads !== "object"
-    ) {
+    if (!reqData || reqData.version !== "1.0" || reqData.action !== "sensor.measurement" || !reqData.device?.id || !reqData.payloads || typeof reqData.payloads !== "object") {
         res.writeHead(400, {"Content-Type": "application/json"});
         res.end(JSON.stringify({error: "Invalid request body."}));
         return;
@@ -118,14 +110,9 @@ export async function data_to_sql(req, res, env) {
         let duplicates = 0;
 
         for (const payload of Object.values(reqData.payloads)) {
-
             const value = Number(payload.value);
 
-            if (
-                !payload.sensor ||
-                !Number.isFinite(value) ||
-                !payload.unit
-            ) {
+            if (!payload.sensor ||!Number.isFinite(value) ||!payload.unit) {
                 throw new Error("Invalid measurement payload.");
             }
 
@@ -150,7 +137,7 @@ export async function data_to_sql(req, res, env) {
                 "SELECT id FROM measurements WHERE request_id = $1 AND sensor_id = $2",
                 [reqData.request_id, sensorId]
             );
-            
+
             console.log("Duplicate check:", duplicate.rows.length);
 
             if (duplicate.rows.length > 0) {
