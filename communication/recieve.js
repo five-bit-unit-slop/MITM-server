@@ -150,6 +150,8 @@ export async function data_to_sql(req, res, env) {
                 "SELECT id FROM measurements WHERE request_id = $1 AND sensor_id = $2",
                 [reqData.request_id, sensorId]
             );
+            
+            console.log("Duplicate check:", duplicate.rows.length);
 
             if (duplicate.rows.length > 0) {
                 duplicates++;
