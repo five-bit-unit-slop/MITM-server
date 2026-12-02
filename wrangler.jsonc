@@ -9,6 +9,13 @@
 	"assets": {
 		"directory": "./public"
 	},
+	"ratelimits": [
+		{
+			"name": "AUTH_LIMIT",
+			"namespace_id": "312", // choose an unused positive integer for your account
+			"simple": { "limit": 60, "period": 60 }
+		}
+	],
 	"observability": {
 		"enabled": true,
 		"head_sampling_rate": 1,

@@ -1,26 +1,30 @@
 # Security Fix Checklist
 
-Tracks the findings in [AUDIT_FINDINGS.md](./AUDIT_FINDINGS.md) and [documentation/Arena-assessment.md](./documentation/Arena-assessment.md).
+Tracks the findings in [AUDIT_FINDINGS.md](../AUDIT_FINDINGS.md) and [Arena-assessment.md](./Arena-assessment.md).
 
-Last updated: 2026-12-02 · current commit: `c5b0095`
+Last updated: 2026-12-02 · current commit: `52b4da2`
 
 ## Done
 
 - [x] **H2 (login) — username enumeration via timing** (`local/auth.ts` → `authLoginApp`)
   Missing and inactive users now verify the supplied password against `DUMMY_PASSWORD_HASH`, so scrypt runs on every login. All failures return the same generic `401 Credentials invalid`. The secret is set on the Worker.
 - [x] **M6 (gateways) — unbounded gateway creation** (`authLoginHub`)
-  Maximum 3 active gateways per user, enforced atomically in the `INSERT`. Inactive rows do not count toward the cap.
+  Maximum 3 active gateways per user, enforced atomically in the `INSERT`. Inactive and revoked rows do not count toward the cap.
 - [x] **M4 (partial) — `limit` coercion** (`communication/send.js`)
   `limit` must be an integer between 1 and 100.
 - [x] **Activation codes required for registration** (`authRegister`)
-  Code must exist, be active and be unused. User creation and code consumption run in one atomic D1 batch.
+  Code must exist, be active and be unused, and must match the `XXXX-XXXX-XXXX` format. User creation and code consumption run in one atomic D1 batch.
+- [x] **H2 (registration) — username enumeration** (`authRegister`)
+  The activation code is now format-checked and looked up *before* the username, so probing usernames requires a valid code. The `409` response remains for valid-code holders; rate limiting is still recommended.
+- [x] **M8 — registration race** (`authRegister`)
+  `UNIQUE` constraint violations are mapped to `409`. User creation and code consumption remain in one atomic D1 batch.
+- [x] **Gateway revocation flag** (`authLoginHub`, `loginValidation`)
+  `GatewayCredentials.is_revoked` added (default `0`); the gateway cap counts only active, non-revoked rows.
 
 ## Priority 1 — do next
 
 - [ ] **H1 / H4 — rate limiting** (Cloudflare dashboard + versioned config)
   Add the rule from Arena §1.3: `POST /auth/login/user`, `/auth/login/hub`, `/auth/register`; 5 requests/min per IP; block for 10 min. Codify it via the Rulesets API or Terraform. Until this exists, brute force and scrypt CPU exhaustion are accepted risks only.
-- [ ] **H2 (registration) — username enumeration** (`authRegister`)
-  `409 Username already exists` and the early return (no scrypt) reveal valid usernames. The `activation_code` is validated *after* the username check, so it can be probed without a valid code. Move code validation before the username lookup; optionally return a uniform response or run a dummy hash on collision.
 - [ ] **H3 — request body and field limits** (`local/readBody.ts`, `communication/recieve.js`)
   Reject `Content-Length > 64 KB` with `413` and enforce the cap while streaming. Schema-validate field lengths, `payloads` ≤ 100, and reject arrays / `__proto__`.
 - [ ] **M1 — partial writes** (`communication/recieve.js` → `data_to_sql`)
@@ -31,7 +35,7 @@ Last updated: 2026-12-02 · current commit: `c5b0095`
 ## Priority 2 — next
 
 - [ ] **H5 — gateway token lifecycle** (`authLoginHub`, `loginValidation`)
-  No `expires_at`, rotation, listing or revocation. Add expiry, rotate/revoke/list endpoints and a purge cron. The 3-gateway cap is only a partial mitigation.
+  `is_revoked` now exists on `GatewayCredentials`, but there is still no `expires_at`, rotation, listing or revoke endpoint. Add those and a purge cron. The 3-gateway cap is only a partial mitigation.
 - [ ] **M2 — deduplication race** (`communication/recieve.js`)
   Check-then-insert allows duplicate `(request_id, sensor_id)` rows. Add `UNIQUE (request_id, sensor_id)` and `INSERT … ON CONFLICT DO NOTHING`; derive `duplicates_skipped` from `rowCount`.
 - [ ] **M3 — client-controlled timestamps** (`communication/recieve.js`)
@@ -42,8 +46,6 @@ Last updated: 2026-12-02 · current commit: `c5b0095`
   Every login creates a session; there is no cap or cleanup. Cap live sessions per user (revoke the oldest) and purge expired rows.
 - [ ] **M7 — public `/health`** (`communication/health.ts`)
   Leaks database status and opens a Hyperdrive connection per hit. Require auth or an internal secret; cache the result for 10–30 s; keep a cheap liveness endpoint separate.
-- [ ] **M8 — registration race** (`authRegister`)
-  Concurrent same-name registrations can hit the `UNIQUE` constraint and return `500`. Map constraint errors to `409` and keep `UNIQUE (username COLLATE NOCASE)`.
 - [ ] **M9 — username policy** (`authRegister`)
   Whitespace-only names, control characters, ANSI escapes, homoglyphs and case-variant duplicates are accepted. Enforce `^[a-zA-Z0-9_.-]{3,32}$`, NFKC-normalise, and compare case-insensitively for uniqueness.
 - [ ] **M10 — password policy** (`authRegister`)
@@ -61,7 +63,7 @@ Last updated: 2026-12-02 · current commit: `c5b0095`
 - [ ] **L8 — missing `gateway_id`**: return `400` instead of `500`.
 - [ ] **L9 — route/path disclosure**: generic `404`; stop enumerating routes at `/auth`.
 - [ ] **L10 — Pico W plaintext UDP**: TLS/DTLS or a signed-challenge scheme before real deployment.
-- [ ] **L11 — migrations**: add `migrations/` for D1 (`Users`, `UserSessions`, `GatewayCredentials`, `ActivationCodes`) and the TiDB schema.
+- [ ] **L11 — migrations**: add `migrations/` for D1 (`Users`, `UserSessions`, `GatewayCredentials`, `ActivationCodes`) and the TiDB schema. Remote D1 currently has `GatewayCredentials.is_revoked` applied ad hoc.
 - [ ] **AUDIT #3 — token validation timing** (`/auth/login/hub`): valid tokens do extra work (gateway + TiDB writes). Rate-limit and/or equalise the path; low priority.
 - [ ] **Local dev secret**: add `DUMMY_PASSWORD_HASH` to `.dev.vars` (the production secret already exists).
 - [ ] **Optional**: hash activation codes at rest — they are currently stored in plaintext, unlike tokens.

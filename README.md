@@ -153,7 +153,7 @@ Activation codes live in the D1 `ActivationCodes` table:
 | `used_at` | TEXT | When the code was redeemed, `NULL` if unused |
 | `is_active` | INTEGER | `1` usable, `0` disabled |
 
-A code is valid while `used_at IS NULL` and `is_active = 1`. Registration requires a valid code and consumes it by setting `used_at` to the current UTC timestamp; setting `is_active = 0` disables a code without redeeming it.
+A code is valid while `used_at IS NULL` and `is_active = 1`. Registration requires a valid code and consumes it by setting `used_at` to the current UTC timestamp and `is_active = 0`; manually setting `is_active = 0` disables an unused code.
 
 ## Security
 
@@ -165,6 +165,6 @@ A code is valid while `used_at IS NULL` and `is_active = 1`. Registration requir
 - Cloudflare enforces HTTPS.
 - Hyperdrive connects to TiDB using TLS.
 
-Open hardening work is tracked in [`SECURITY_CHECKLIST.md`](./SECURITY_CHECKLIST.md).
+Open hardening work is tracked in [`documentation/SECURITY_CHECKLIST.md`](./documentation/SECURITY_CHECKLIST.md).
 
 **Known limitation:** The Pico W currently sends data over UDP without TLS.

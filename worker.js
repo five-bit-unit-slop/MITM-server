@@ -110,4 +110,34 @@ const server = http.createServer(async (req, res) => {
     }
 });
 
-export default httpServerHandler(server);
+const nodeHandler = httpServerHandler(server);
+
+// Rate limiting: https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/
+const AUTH_RATE_LIMIT_PATHS = new Set([
+    "/auth/login/user",
+    "/auth/login/hub",
+    "/auth/register"
+]);
+
+export default {
+    async fetch(request, env, ctx) {
+        const { pathname } = new URL(request.url);
+
+        if (AUTH_RATE_LIMIT_PATHS.has(pathname)) {
+            const clientIp = request.headers.get("CF-Connecting-IP") ?? "unknown";
+            const { success } = await env.AUTH_LIMIT.limit({ key: `${clientIp}:${pathname}` });
+
+            if (!success) {
+                return new Response(JSON.stringify({ error: "Too many requests. Try again later." }), {
+                    status: 429,
+                    headers: {
+                        "Content-Type": "application/json",
+                        "Retry-After": "60"
+                    }
+                });
+            }
+        }
+
+        return nodeHandler.fetch(request, env, ctx);
+    }
+};
