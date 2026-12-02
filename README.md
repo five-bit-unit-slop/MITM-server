@@ -41,16 +41,17 @@ Passwords are hashed using scrypt through `@better-auth/utils/password`.
 
 ### User registration
 
-Send a POST request to `/auth/register`:
+Registration requires an unused, active activation code. Send a POST request to `/auth/register`:
 
 ```json
 {
     "username": "user",
-    "password": "password"
+    "password": "password",
+    "activation_code": "XXXX-XXXX-XXXX"
 }
 ```
 
-Returns the new `user_id`.
+Returns the new `user_id`. The activation code is consumed in the same D1 transaction that creates the user, so it cannot be reused. Invalid, disabled or already used codes are rejected with `400`.
 
 ### User login
 
@@ -80,7 +81,7 @@ Send a POST request to `/auth/login/hub` with a valid user token:
 Authorization: Bearer 5bus_u_...
 ```
 
-The server creates a gateway in D1 and TiDB and returns its `gateway_id` and hub token.
+The server creates a gateway in D1 and TiDB and returns its `gateway_id` and hub token. Each user can have at most **3 active gateways**; further attempts return `403`.
 
 ## Sending and Receiving Data
 
@@ -152,7 +153,7 @@ Activation codes live in the D1 `ActivationCodes` table:
 | `used_at` | TEXT | When the code was redeemed, `NULL` if unused |
 | `is_active` | INTEGER | `1` usable, `0` disabled |
 
-A code is valid while `used_at IS NULL` and `is_active = 1`. Redeeming a code should set `used_at` to the current UTC timestamp; setting `is_active = 0` disables a code without redeeming it.
+A code is valid while `used_at IS NULL` and `is_active = 1`. Registration requires a valid code and consumes it by setting `used_at` to the current UTC timestamp; setting `is_active = 0` disables a code without redeeming it.
 
 ## Security
 
