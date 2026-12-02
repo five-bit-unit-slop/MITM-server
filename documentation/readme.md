@@ -53,3 +53,9 @@ The most significant finding is Mistral's reported user-to-hub token escalation,
 The findings are based on development-environment testing and should not be interpreted as proof of production security. Arena's database schema was partially inferred, while Mistral's findings were based exclusively on observable HTTP behaviour.
 
 These reports serve as vulnerability assessments and a starting point for further verification and remediation.
+
+---
+
+Note: Mistral's F3 is a false positive, not a vulnerability.
+
+Mediaan voor time based attacks langzamer laten gaan met gemiddelde.
