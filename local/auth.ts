@@ -3,6 +3,7 @@ import { passhasher, passverify, sha256hasher } from "../local/hasher.js";
 import { Client } from "pg";
 
 const MAX_GATEWAYS_PER_USER = 3;
+const ACTIVATION_CODE_FORMAT = /^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{4}-[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{4}-[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{4}$/; //reggex for activation code
 
 export async function authLoginApp(req,res,env) {
     let allowLogin;
@@ -20,7 +21,15 @@ export async function authLoginApp(req,res,env) {
         res.writeHead(401, {"Content-Type": "application/json"});
         res.end(JSON.stringify({auth:"Login is disabled at this moment."}));
         return;
-    } 
+    }
+
+    // Cloudflare secret used for the dummy hash timing fix, so fuck you who tries to get ahold of this password :D
+    if (typeof env.DUMMY_PASSWORD_HASH !== "string" || env.DUMMY_PASSWORD_HASH.length === 0) {
+        console.error("Login: DUMMY_PASSWORD_HASH is not configured.");
+        res.writeHead(500, {"Content-Type": "application/json"});
+        res.end(JSON.stringify({error: "Internal server error."}));
+        return;
+    }
 
     let body;
     let data;
@@ -66,11 +75,15 @@ export async function authLoginApp(req,res,env) {
     }
 
     const user = result_select_username.results[0];
-    const userIsActive = Boolean(user) && user.is_active !== 0;
+    const userIsActive = Boolean(user) && user.is_active === 1;
 
+    // always run scrypt, even when the user does not exist, to combat the time based attacks
     let pass_correct = false;
     try {
-        pass_correct = await passverify(data.password,userIsActive ? user.password_hash : env.DUMMY_PASSWORD_HASH);
+        pass_correct = await passverify(
+            data.password,
+            userIsActive ? user.password_hash : env.DUMMY_PASSWORD_HASH
+        );
     } catch (error) {
         console.error("Login: Password verification failed:", error);
         res.writeHead(500, {"Content-Type": "application/json"});
@@ -79,35 +92,27 @@ export async function authLoginApp(req,res,env) {
     }
 
     if (!userIsActive || !pass_correct) {
-    res.writeHead(401, { "Content-Type": "application/json" });
-    res.end(JSON.stringify({ error: "Credentials invalid." }));
-    return;
-    }
-
-    if (pass_correct) {
-        const token = generateToken("user");
-        try {
-            const tokenHash = await sha256hasher(token);
-            const expiresAt = new Date(Date.now() + 60 * 60 * 1000).toISOString();
-
-            await env.smart_system_identity
-                .prepare("INSERT INTO UserSessions (ID, user_id, token_hash, expires_at) VALUES (?, ?, ?, ?)")
-                .bind(crypto.randomUUID(), result_select_username.results[0].ID, tokenHash, expiresAt)
-                .run();
-
-            res.writeHead(200, {"Content-Type": "application/json"});
-            res.end(JSON.stringify({status: "ok", token: token, expires_at: expiresAt}));
-            return;
-        } catch (error) {
-            console.error("Login: Session creation failed:", error);
-            res.writeHead(500, {"Content-Type": "application/json"});
-            res.end(JSON.stringify({error: "Internal server error."}));
-            return;
-        }
-    } else {
         res.writeHead(401, {"Content-Type": "application/json"});
         res.end(JSON.stringify({error: "Credentials invalid."}));
         return;
+    }
+
+    const token = generateToken("user");
+    try {
+        const tokenHash = await sha256hasher(token);
+        const expiresAt = new Date(Date.now() + 60 * 60 * 1000).toISOString();
+
+        await env.smart_system_identity
+            .prepare("INSERT INTO UserSessions (ID, user_id, token_hash, expires_at) VALUES (?, ?, ?, ?)")
+            .bind(crypto.randomUUID(), user.ID, tokenHash, expiresAt)
+            .run();
+
+        res.writeHead(200, {"Content-Type": "application/json"});
+        res.end(JSON.stringify({status: "ok", token: token, expires_at: expiresAt}));
+    } catch (error) {
+        console.error("Login: Session creation failed:", error);
+        res.writeHead(500, {"Content-Type": "application/json"});
+        res.end(JSON.stringify({error: "Internal server error."}));
     }
 };
 
@@ -187,13 +192,13 @@ export async function authLoginHub(req,res,env) {
         return;
     }
 
-    // Save gateway credentials (limit active gateways per user)
+    // count and insert in one query so concurrent requests cannot pass 3
     let gatewayInsert;
     try {
         gatewayInsert = await env.smart_system_identity
-        .prepare("INSERT INTO GatewayCredentials (gateway_id, owner_user_id, token_hash) SELECT ?, ?, ? WHERE (SELECT COUNT(*) FROM GatewayCredentials WHERE owner_user_id = ? AND is_active = 1) < ?;")
-        .bind(gatewayId, user.user_id, hubTokenHash, user.user_id, MAX_GATEWAYS_PER_USER)
-        .run();
+            .prepare("INSERT INTO GatewayCredentials (gateway_id, owner_user_id, token_hash, is_active, is_revoked) SELECT ?, ?, ?, 1, 0 WHERE (SELECT COUNT(*) FROM GatewayCredentials WHERE owner_user_id = ? AND is_active = 1 AND COALESCE(is_revoked, 0) = 0) < ?;")
+            .bind(gatewayId, user.user_id, hubTokenHash, user.user_id, MAX_GATEWAYS_PER_USER)
+            .run();
     } catch (e) {
         console.error("Login: Gateway registration failed:", e);
         res.writeHead(500, {"Content-Type": "application/json"});
@@ -203,7 +208,7 @@ export async function authLoginHub(req,res,env) {
 
     if (gatewayInsert.meta.changes === 0) {
         res.writeHead(403, {"Content-Type": "application/json"});
-        res.end(JSON.stringify({error: `Gateway limit reached (max ${MAX_GATEWAYS_PER_USER} per user).`}));
+        res.end(JSON.stringify({error: `Hub limit reached (max ${MAX_GATEWAYS_PER_USER} active hubs per user).`}));
         return;
     }
 
@@ -363,23 +368,43 @@ export async function authRegister(req,res,env) {
         return;
     }
 
-    if (data.username.length === 0 || data.password.length === 0 || data.activation_code.length === 0) {
+    if (data.username.length === 0 || data.password.length === 0) {
         res.writeHead(400, {"Content-Type": "application/json"});
-        res.end(JSON.stringify({error: "Username, password and activation code cannot be empty."}));
+        res.end(JSON.stringify({error: "Username and password cannot be empty."}));
         return;
     }
 
-    if (data.username.length > 255 || data.password.length > 255 || data.activation_code.length > 255) {
+    if (data.username.length > 255 || data.password.length > 255) {
         res.writeHead(400, {"Content-Type": "application/json"});
-        res.end(JSON.stringify({error: "Username, password and activation code must not exceed 255 characters."}));
+        res.end(JSON.stringify({error: "Username and password must not exceed 255 characters."}));
         return;
     }
 
     const activationCode = data.activation_code.trim().toUpperCase();
 
-    if (activationCode.length === 0) {
+    if (data.activation_code.length > 255 || !ACTIVATION_CODE_FORMAT.test(activationCode)) {
         res.writeHead(400, {"Content-Type": "application/json"});
-        res.end(JSON.stringify({error: "Activation code cannot be empty."}));
+        res.end(JSON.stringify({error: "Invalid or already used activation code."}));
+        return;
+    }
+
+    // check the code first to block public username enumeration
+    let activationCodeRow;
+    try {
+        activationCodeRow = await env.smart_system_identity
+            .prepare("SELECT ID FROM ActivationCodes WHERE code COLLATE NOCASE = ? AND used_at IS NULL AND is_active = 1 LIMIT 1;")
+            .bind(activationCode)
+            .first();
+    } catch (e) {
+        console.error("Register: Activation code lookup failed:", e);
+        res.writeHead(500, {"Content-Type": "application/json"});
+        res.end(JSON.stringify({error: "Internal server error."}));
+        return;
+    }
+
+    if (!activationCodeRow) {
+        res.writeHead(400, {"Content-Type": "application/json"});
+        res.end(JSON.stringify({error: "Invalid or already used activation code."}));
         return;
     }
 
@@ -402,25 +427,6 @@ export async function authRegister(req,res,env) {
         return;
     }
 
-    let activationCodeRow;
-    try {
-        activationCodeRow = await env.smart_system_identity
-            .prepare("SELECT ID FROM ActivationCodes WHERE code = ? AND used_at IS NULL AND is_active = 1 LIMIT 1;")
-            .bind(activationCode)
-            .first();
-    } catch (e) {
-        console.error("Register: Activation code lookup failed:", e);
-        res.writeHead(500, {"Content-Type": "application/json"});
-        res.end(JSON.stringify({error: "Internal server error."}));
-        return;
-    }
-
-    if (!activationCodeRow) {
-        res.writeHead(400, {"Content-Type": "application/json"});
-        res.end(JSON.stringify({error: "Invalid or already used activation code."}));
-        return;
-    }
-
     let passwordHash;
     try {
         passwordHash = await passhasher(data.password);
@@ -433,28 +439,44 @@ export async function authRegister(req,res,env) {
 
     const userId = crypto.randomUUID();
 
-    // Create the user and consume the activation code in one atomic D1 batch.
-    // The INSERT only matches while the code is still unused and active.
+    // create the user and disable the code in one D1 transaction
     let registration;
     try {
         registration = await env.smart_system_identity.batch([
             env.smart_system_identity
-                .prepare("INSERT INTO Users (ID, username, password_hash) SELECT ?, ?, ? WHERE EXISTS (SELECT 1 FROM ActivationCodes WHERE code = ? AND used_at IS NULL AND is_active = 1);")
-                .bind(userId, data.username, passwordHash, activationCode),
+                .prepare("INSERT INTO Users (ID, username, password_hash) SELECT ?, ?, ? WHERE EXISTS (SELECT 1 FROM ActivationCodes WHERE ID = ? AND code COLLATE NOCASE = ? AND used_at IS NULL AND is_active = 1);")
+                .bind(userId, data.username, passwordHash, activationCodeRow.ID, activationCode),
             env.smart_system_identity
-                .prepare("UPDATE ActivationCodes SET used_at = CURRENT_TIMESTAMP WHERE code = ? AND used_at IS NULL AND is_active = 1;")
-                .bind(activationCode)
+                .prepare("UPDATE ActivationCodes SET used_at = CURRENT_TIMESTAMP, is_active = 0 WHERE ID = ? AND code COLLATE NOCASE = ? AND used_at IS NULL AND is_active = 1;")
+                .bind(activationCodeRow.ID, activationCode)
         ]);
     } catch (e) {
+        const errorMessage = e instanceof Error ? e.message : String(e);
+        if (/UNIQUE constraint failed:\s*Users\.username/i.test(errorMessage) || /users_username_unique/i.test(errorMessage)) {
+            res.writeHead(409, {"Content-Type": "application/json"});
+            res.end(JSON.stringify({error: "Username already exists."}));
+            return;
+        }
+
         console.error("Register: User creation failed:", e);
         res.writeHead(500, {"Content-Type": "application/json"});
         res.end(JSON.stringify({error: "Internal server error."}));
         return;
     }
 
-    if (!registration[0] || registration[0].meta.changes === 0) {
+    const userCreated = registration?.[0]?.meta?.changes;
+    const codeDisabled = registration?.[1]?.meta?.changes;
+
+    if (userCreated === 0 && codeDisabled === 0) {
         res.writeHead(400, {"Content-Type": "application/json"});
         res.end(JSON.stringify({error: "Invalid or already used activation code."}));
+        return;
+    }
+
+    if (userCreated !== 1 || codeDisabled !== 1) {
+        console.error("Register: D1 batch returned an unexpected result.");
+        res.writeHead(500, {"Content-Type": "application/json"});
+        res.end(JSON.stringify({error: "Internal server error."}));
         return;
     }
 

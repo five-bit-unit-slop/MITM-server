@@ -165,4 +165,6 @@ A code is valid while `used_at IS NULL` and `is_active = 1`. Registration requir
 - Cloudflare enforces HTTPS.
 - Hyperdrive connects to TiDB using TLS.
 
+Open hardening work is tracked in [`SECURITY_CHECKLIST.md`](./SECURITY_CHECKLIST.md).
+
 **Known limitation:** The Pico W currently sends data over UDP without TLS.

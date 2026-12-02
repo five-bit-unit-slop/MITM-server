@@ -1,0 +1,75 @@
+# Security Fix Checklist
+
+Tracks the findings in [AUDIT_FINDINGS.md](./AUDIT_FINDINGS.md) and [documentation/Arena-assessment.md](./documentation/Arena-assessment.md).
+
+Last updated: 2026-12-02 · current commit: `c5b0095`
+
+## Done
+
+- [x] **H2 (login) — username enumeration via timing** (`local/auth.ts` → `authLoginApp`)
+  Missing and inactive users now verify the supplied password against `DUMMY_PASSWORD_HASH`, so scrypt runs on every login. All failures return the same generic `401 Credentials invalid`. The secret is set on the Worker.
+- [x] **M6 (gateways) — unbounded gateway creation** (`authLoginHub`)
+  Maximum 3 active gateways per user, enforced atomically in the `INSERT`. Inactive rows do not count toward the cap.
+- [x] **M4 (partial) — `limit` coercion** (`communication/send.js`)
+  `limit` must be an integer between 1 and 100.
+- [x] **Activation codes required for registration** (`authRegister`)
+  Code must exist, be active and be unused. User creation and code consumption run in one atomic D1 batch.
+
+## Priority 1 — do next
+
+- [ ] **H1 / H4 — rate limiting** (Cloudflare dashboard + versioned config)
+  Add the rule from Arena §1.3: `POST /auth/login/user`, `/auth/login/hub`, `/auth/register`; 5 requests/min per IP; block for 10 min. Codify it via the Rulesets API or Terraform. Until this exists, brute force and scrypt CPU exhaustion are accepted risks only.
+- [ ] **H2 (registration) — username enumeration** (`authRegister`)
+  `409 Username already exists` and the early return (no scrypt) reveal valid usernames. The `activation_code` is validated *after* the username check, so it can be probed without a valid code. Move code validation before the username lookup; optionally return a uniform response or run a dummy hash on collision.
+- [ ] **H3 — request body and field limits** (`local/readBody.ts`, `communication/recieve.js`)
+  Reject `Content-Length > 64 KB` with `413` and enforce the cap while streaming. Schema-validate field lengths, `payloads` ≤ 100, and reject arrays / `__proto__`.
+- [ ] **M1 — partial writes** (`communication/recieve.js` → `data_to_sql`)
+  No transaction around the payload loop; a later failure leaves earlier measurements committed. Wrap in `BEGIN/COMMIT/ROLLBACK` or validate every payload before the first `INSERT`.
+- [ ] **M5 — wrong status codes** (`recieve.js`, `send.js`)
+  Client errors (unknown sensor/device, wrong unit, unparseable timestamp, missing `gateway_id`) return `500`. Use typed errors mapped to `400` / `404` / `422`.
+
+## Priority 2 — next
+
+- [ ] **H5 — gateway token lifecycle** (`authLoginHub`, `loginValidation`)
+  No `expires_at`, rotation, listing or revocation. Add expiry, rotate/revoke/list endpoints and a purge cron. The 3-gateway cap is only a partial mitigation.
+- [ ] **M2 — deduplication race** (`communication/recieve.js`)
+  Check-then-insert allows duplicate `(request_id, sensor_id)` rows. Add `UNIQUE (request_id, sensor_id)` and `INSERT … ON CONFLICT DO NOTHING`; derive `duplicates_skipped` from `rowCount`.
+- [ ] **M3 — client-controlled timestamps** (`communication/recieve.js`)
+  Validate ISO-8601 and clamp to `now ± 24 h`; use `received_at` as the authoritative ordering field.
+- [ ] **M4 (rest) — coercion** (`recieve.js`, `send.js`)
+  `Number("")`, `true`, `"0x1F"` and `[7]` still pass as values; `payloads` arrays / `__proto__` pass; `request_id` is not type-checked. Use a schema validator: finite numbers, plain objects, strings for identifiers.
+- [ ] **M6 (sessions) — unbounded sessions** (`authLoginApp`)
+  Every login creates a session; there is no cap or cleanup. Cap live sessions per user (revoke the oldest) and purge expired rows.
+- [ ] **M7 — public `/health`** (`communication/health.ts`)
+  Leaks database status and opens a Hyperdrive connection per hit. Require auth or an internal secret; cache the result for 10–30 s; keep a cheap liveness endpoint separate.
+- [ ] **M8 — registration race** (`authRegister`)
+  Concurrent same-name registrations can hit the `UNIQUE` constraint and return `500`. Map constraint errors to `409` and keep `UNIQUE (username COLLATE NOCASE)`.
+- [ ] **M9 — username policy** (`authRegister`)
+  Whitespace-only names, control characters, ANSI escapes, homoglyphs and case-variant duplicates are accepted. Enforce `^[a-zA-Z0-9_.-]{3,32}$`, NFKC-normalise, and compare case-insensitively for uniqueness.
+- [ ] **M10 — password policy** (`authRegister`)
+  Single-character passwords are accepted. Require 8–10+ characters and reject common/breached passwords.
+
+## Priority 3 — hygiene
+
+- [ ] **L1 — log hygiene** (`loginValidation`): remove the `console.log(e)` stack trace per rejected token; truncate and sanitise user input.
+- [ ] **L2 — profanity** (`worker.js` 405 bodies, `public/robots.txt`): use neutral wording.
+- [ ] **L3 — security headers** (`public/_headers`): CSP, `nosniff`, `Referrer-Policy`; compress the 806 KB image.
+- [ ] **L4 — Bearer scheme** (`auth.ts`, `recieve.js`, `send.js`): accept a case-insensitive scheme (`/^Bearer\s+/i`).
+- [ ] **L5 — HEAD `/health`**: allow `HEAD`.
+- [ ] **L6 — readBody robustness**: `Buffer.concat` instead of per-chunk `toString()`, handle `aborted`, enforce a byte cap (overlaps H3).
+- [ ] **L7 — duplicate secret material**: stop writing the hub-token hash into TiDB `gateways.hash`.
+- [ ] **L8 — missing `gateway_id`**: return `400` instead of `500`.
+- [ ] **L9 — route/path disclosure**: generic `404`; stop enumerating routes at `/auth`.
+- [ ] **L10 — Pico W plaintext UDP**: TLS/DTLS or a signed-challenge scheme before real deployment.
+- [ ] **L11 — migrations**: add `migrations/` for D1 (`Users`, `UserSessions`, `GatewayCredentials`, `ActivationCodes`) and the TiDB schema.
+- [ ] **AUDIT #3 — token validation timing** (`/auth/login/hub`): valid tokens do extra work (gateway + TiDB writes). Rate-limit and/or equalise the path; low priority.
+- [ ] **Local dev secret**: add `DUMMY_PASSWORD_HASH` to `.dev.vars` (the production secret already exists).
+- [ ] **Optional**: hash activation codes at rest — they are currently stored in plaintext, unlike tokens.
+
+## Accepted / not a vulnerability
+
+- **AUDIT #5 — custom token design**: 256-bit random tokens with SHA-256 lookup are sound; JWT is not required.
+- **AUDIT #6 — email uniqueness**: there is no email field in the current schema or code.
+- **AUDIT #7 — `/cdn-cgi/trace`**: Cloudflare-managed endpoint, not controllable per Worker. Accept.
+- **AUDIT #8 — SQLi characters accepted**: all queries are parameterized; storing `admin'--` as a username is not a vulnerability.
+- **L12 — resource IDs in `wrangler.jsonc`**: not secrets; keep the Hyperdrive connection string out of the repo.
