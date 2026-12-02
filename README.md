@@ -9,7 +9,7 @@ Cloudflare Worker acting as the central backend between the Pico W, DMZ Gateway 
 ## Services
 
 - **Hyperdrive:** Connects to TiDB Cloud (PostgreSQL). Stores gateways, devices, sensors, measurements and alerts.
-- **D1:** Stores users, sessions and gateway credentials.
+- **D1:** Stores users, sessions, gateway credentials and activation codes.
 - **KV:** Stores runtime settings and feature flags.
 
 D1 handles authentication, while TiDB stores application data.
@@ -129,6 +129,7 @@ Stored in KV (`SETTINGS`). Only the value `true` enables a feature.
 - Users
 - UserSessions
 - GatewayCredentials
+- ActivationCodes
 
 **TiDB (through Hyperdrive)**
 - Gateways
@@ -138,6 +139,20 @@ Stored in KV (`SETTINGS`). Only the value `true` enables a feature.
 - Alerts
 
 D1 and TiDB are separate databases and do not share transactions.
+
+### Activation codes
+
+Activation codes live in the D1 `ActivationCodes` table:
+
+| Column | Type | Description |
+|---|---|---|
+| `ID` | TEXT | Primary key (UUID) |
+| `code` | TEXT | Unique activation code |
+| `created_at` | TEXT | Creation timestamp (UTC) |
+| `used_at` | TEXT | When the code was redeemed, `NULL` if unused |
+| `is_active` | INTEGER | `1` usable, `0` disabled |
+
+A code is valid while `used_at IS NULL` and `is_active = 1`. Redeeming a code should set `used_at` to the current UTC timestamp; setting `is_active = 0` disables a code without redeeming it.
 
 ## Security
 
