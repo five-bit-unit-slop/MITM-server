@@ -1,6 +1,6 @@
 # Documentation
 
-This folder is only for VULN assesment.
+This folder is only for VULN assessments.
 
 ## Honorable mention
 
