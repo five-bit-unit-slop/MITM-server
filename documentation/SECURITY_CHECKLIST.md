@@ -15,18 +15,22 @@ Last updated: 2026-12-02 · current commit: `52b4da2`
 - [x] **Activation codes required for registration** (`authRegister`)
   Code must exist, be active and be unused, and must match the `XXXX-XXXX-XXXX` format. User creation and code consumption run in one atomic D1 batch.
 - [x] **H2 (registration) — username enumeration** (`authRegister`)
-  The activation code is now format-checked and looked up *before* the username, so probing usernames requires a valid code. The `409` response remains for valid-code holders; rate limiting is still recommended.
+  The activation code is now format-checked and looked up *before* the username, so probing usernames requires a valid code. The `409` response remains for valid-code holders; the app-level limiter slows further probing.
 - [x] **M8 — registration race** (`authRegister`)
   `UNIQUE` constraint violations are mapped to `409`. User creation and code consumption remain in one atomic D1 batch.
 - [x] **Gateway revocation flag** (`authLoginHub`, `loginValidation`)
   `GatewayCredentials.is_revoked` added (default `0`); the gateway cap counts only active, non-revoked rows.
+- [x] **App-level auth rate limiting** (`worker.js`, `wrangler.jsonc`)
+  `AUTH_LIMIT` binding: 60 requests/60 s per `CF-Connecting-IP:pathname` on `/auth/login/user`, `/auth/login/hub` and `/auth/register`; excess requests return `429`. Counters are per Cloudflare location and approximate.
+- [x] **H3 (partial) — request body size cap** (`local/readBody.ts`)
+  `Content-Length` over 64 KB is rejected before reading; the streaming path stops at 64 KB too. Callers return `413`. Field-length and `payloads` schema validation remain open.
 
 ## Priority 1 — do next
 
-- [ ] **H1 / H4 — rate limiting** (Cloudflare dashboard + versioned config)
-  Add the rule from Arena §1.3: `POST /auth/login/user`, `/auth/login/hub`, `/auth/register`; 5 requests/min per IP; block for 10 min. Codify it via the Rulesets API or Terraform. Until this exists, brute force and scrypt CPU exhaustion are accepted risks only.
-- [ ] **H3 — request body and field limits** (`local/readBody.ts`, `communication/recieve.js`)
-  Reject `Content-Length > 64 KB` with `413` and enforce the cap while streaming. Schema-validate field lengths, `payloads` ≤ 100, and reject arrays / `__proto__`.
+- [ ] **H1 / H4 — edge rate limiting** (Cloudflare dashboard + versioned config)
+  An app-level `AUTH_LIMIT` binding is in place (60 requests/60 s per IP and path), but the stricter edge rule from Arena §1.3 is still recommended: `POST /auth/login/user`, `/auth/login/hub`, `/auth/register`; 5 requests/min per IP; block for 10 min. Codify it via the Rulesets API or Terraform.
+- [ ] **H3 (rest) — field limits** (`communication/recieve.js`)
+  Schema-validate field lengths, `payloads` ≤ 100, and reject arrays / `__proto__`.
 - [ ] **M1 — partial writes** (`communication/recieve.js` → `data_to_sql`)
   No transaction around the payload loop; a later failure leaves earlier measurements committed. Wrap in `BEGIN/COMMIT/ROLLBACK` or validate every payload before the first `INSERT`.
 - [ ] **M5 — wrong status codes** (`recieve.js`, `send.js`)
@@ -58,7 +62,7 @@ Last updated: 2026-12-02 · current commit: `52b4da2`
 - [ ] **L3 — security headers** (`public/_headers`): CSP, `nosniff`, `Referrer-Policy`; compress the 806 KB image.
 - [ ] **L4 — Bearer scheme** (`auth.ts`, `recieve.js`, `send.js`): accept a case-insensitive scheme (`/^Bearer\s+/i`).
 - [ ] **L5 — HEAD `/health`**: allow `HEAD`.
-- [ ] **L6 — readBody robustness**: `Buffer.concat` instead of per-chunk `toString()`, handle `aborted`, enforce a byte cap (overlaps H3).
+- [x] **L6 — readBody robustness**: `Buffer.concat` instead of per-chunk `toString()`, `aborted` handled, 64 KB byte cap enforced (see H3 partial).
 - [ ] **L7 — duplicate secret material**: stop writing the hub-token hash into TiDB `gateways.hash`.
 - [ ] **L8 — missing `gateway_id`**: return `400` instead of `500`.
 - [ ] **L9 — route/path disclosure**: generic `404`; stop enumerating routes at `/auth`.

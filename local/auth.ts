@@ -37,6 +37,12 @@ export async function authLoginApp(req,res,env) {
         body = await readBody(req);
         data = JSON.parse(body);
     } catch (error) {
+        if ((error as { code?: string }).code === "BODY_TOO_LARGE") {
+            res.writeHead(413, {"Content-Type": "application/json"});
+            res.end(JSON.stringify({error: "Request body too large."}));
+            return;
+        }
+
         console.error("Login: Request body parsing failed:", error);
         res.writeHead(400, {"Content-Type": "application/json"});
         res.end(JSON.stringify({auth: "Malformed request body."}));
@@ -350,6 +356,12 @@ export async function authRegister(req,res,env) {
         body = await readBody(req);
         data = JSON.parse(body);
     } catch (e) {
+        if ((e as { code?: string }).code === "BODY_TOO_LARGE") {
+            res.writeHead(413, {"Content-Type": "application/json"});
+            res.end(JSON.stringify({error: "Request body too large."}));
+            return;
+        }
+
         console.error("Register: Request body parsing failed:", e);
         res.writeHead(400, {"Content-Type": "application/json"});
         res.end(JSON.stringify({auth: "Malformed request body."}));

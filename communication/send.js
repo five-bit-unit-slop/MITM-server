@@ -42,6 +42,12 @@ export async function sql_to_data(req, res, env) {
     try {
         reqData = JSON.parse(await readBody(req));
     } catch (e) {
+        if (e?.code === "BODY_TOO_LARGE") {
+            res.writeHead(413, {"Content-Type": "application/json"});
+            res.end(JSON.stringify({error: "Request body too large."}));
+            return;
+        }
+
         console.error(e);
         res.writeHead(400, {"Content-Type": "application/json"});
         res.end(JSON.stringify({error: "Failed to read request body."}));

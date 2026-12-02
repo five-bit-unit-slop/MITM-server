@@ -124,6 +124,20 @@ Stored in KV (`SETTINGS`). Only the value `true` enables a feature.
 | `allow_sensor_receiving` | Enables incoming sensor data |
 | `allow_sensor_reading` | Enables data requests |
 
+## Rate limiting
+
+The Worker uses the `AUTH_LIMIT` rate-limiting binding from `wrangler.jsonc` on the authentication endpoints:
+
+| Endpoint | Limit |
+|---|---|
+| `POST /auth/login/user` | 60 requests / 60 s |
+| `POST /auth/login/hub` | 60 requests / 60 s |
+| `POST /auth/register` | 60 requests / 60 s |
+
+The key is `CF-Connecting-IP:pathname`, so each client IP gets its own allowance per endpoint. Requests over the limit return `429` with `Retry-After: 60`.
+
+Counters are per Cloudflare location and approximate (eventually consistent), not a strict global limit.
+
 ## Database
 
 **D1 (`smart-system-identity`)**
@@ -162,6 +176,7 @@ A code is valid while `used_at IS NULL` and `is_active = 1`. Registration requir
 - Only token hashes are stored.
 - Invalid login attempts return a generic error.
 - User and gateway tokens are validated on API requests.
+- Auth endpoints are rate limited via the `AUTH_LIMIT` binding.
 - Cloudflare enforces HTTPS.
 - Hyperdrive connects to TiDB using TLS.
 
