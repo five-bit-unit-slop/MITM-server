@@ -1,7 +1,9 @@
 # MITM Server
 
 > There is no endpoint for creating devices or sensors (yet)
+
 > provision-device
+
 Cloudflare Worker acting as the central backend between the Pico W, DMZ Gateway and Tkinter application.
 
 ## Services
