@@ -11,6 +11,7 @@
     },
     "devDependencies": {
         "@types/node": "^26.6.11",
-        "@types/pg": "^8.23.1"
+        "@types/pg": "^8.23.1",
+        "wrangler": "^4.170.0"
     }
 }
