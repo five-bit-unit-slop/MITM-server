@@ -265,13 +265,4 @@ Action:         Block — duration 10 minutes
 
 ---
 
-## 8. Files
-
-| File | Purpose |
-|---|---|
-| `SECURITY_AUDIT.md` | This report |
-| [`attack.sh`](./attack.sh) | Replayable test suite — `BASE=http://127.0.0.1:8080 ./attack.sh` |
-| [`README.md`](./README.md) | How to stand up the local reproduction |
-| [`schema.d1.sql`](./schema.d1.sql) · [`schema.postgres.sql`](./schema.postgres.sql) | Inferred schemas used by the reproduction |
-
 *All testing was performed against a local reproduction. No production D1, KV, Hyperdrive or TiDB resources were touched.*
