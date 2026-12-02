@@ -2,7 +2,7 @@
 
 Tracks the findings in [AUDIT_FINDINGS.md](../AUDIT_FINDINGS.md) and [Arena-assessment.md](./Arena-assessment.md).
 
-Last updated: 2026-12-02 · current commit: `52b4da2`
+Last updated: 2026-12-02 · current commit: `9e5ad32`
 
 ## Done
 
@@ -22,19 +22,21 @@ Last updated: 2026-12-02 · current commit: `52b4da2`
   `GatewayCredentials.is_revoked` added (default `0`); the gateway cap counts only active, non-revoked rows.
 - [x] **App-level auth rate limiting** (`worker.js`, `wrangler.jsonc`)
   `AUTH_LIMIT` binding: 60 requests/60 s per `CF-Connecting-IP:pathname` on `/auth/login/user`, `/auth/login/hub` and `/auth/register`; excess requests return `429`. Counters are per Cloudflare location and approximate.
-- [x] **H3 (partial) — request body size cap** (`local/readBody.ts`)
-  `Content-Length` over 64 KB is rejected before reading; the streaming path stops at 64 KB too. Callers return `413`. Field-length and `payloads` schema validation remain open.
+- [x] **H3 — unbounded request body and field lengths** (`local/readBody.ts`, `communication/recieve.js`)
+  `Content-Length` over 64 KB is rejected before reading; the streaming path stops at 64 KB too. Callers return `413`. `payloads` must be a plain object with 1–100 entries, and every field is type- and length-checked before the database connection opens.
+- [x] **M1 — partial writes** (`communication/recieve.js` → `data_to_sql`)
+  Gateway, device and sensor references are resolved before the first write. Inserts run inside `BEGIN` / `COMMIT`, with `ROLLBACK` on any failure.
+- [x] **M4 (partial) — value coercion** (`communication/recieve.js`)
+  `value` must be a finite JSON number, `request_id` and `device.id` are strings, and `payloads` must be a plain object. Arrays, `__proto__` keys and `"32768"`-style strings are rejected.
+- [x] **M5 (partial) — client errors as `500`** (`communication/recieve.js`)
+  Validation and lookup failures now return `400` / `404` / `422`, and an inactive gateway returns `403`. Only real database failures return `500`.
 
 ## Priority 1 — do next
 
 - [ ] **H1 / H4 — edge rate limiting** (Cloudflare dashboard + versioned config)
   An app-level `AUTH_LIMIT` binding is in place (60 requests/60 s per IP and path), but the stricter edge rule from Arena §1.3 is still recommended: `POST /auth/login/user`, `/auth/login/hub`, `/auth/register`; 5 requests/min per IP; block for 10 min. Codify it via the Rulesets API or Terraform.
-- [ ] **H3 (rest) — field limits** (`communication/recieve.js`)
-  Schema-validate field lengths, `payloads` ≤ 100, and reject arrays / `__proto__`.
-- [ ] **M1 — partial writes** (`communication/recieve.js` → `data_to_sql`)
-  No transaction around the payload loop; a later failure leaves earlier measurements committed. Wrap in `BEGIN/COMMIT/ROLLBACK` or validate every payload before the first `INSERT`.
-- [ ] **M5 — wrong status codes** (`recieve.js`, `send.js`)
-  Client errors (unknown sensor/device, wrong unit, unparseable timestamp, missing `gateway_id`) return `500`. Use typed errors mapped to `400` / `404` / `422`.
+- [ ] **M5 (rest) — client errors as `500`** (`communication/send.js`)
+  Unknown sensor/device, wrong unit and unparseable timestamps still return `500`. Map them to `400` / `404` / `422` the same way `recieve.js` does now.
 
 ## Priority 2 — next
 
@@ -44,8 +46,8 @@ Last updated: 2026-12-02 · current commit: `52b4da2`
   Check-then-insert allows duplicate `(request_id, sensor_id)` rows. Add `UNIQUE (request_id, sensor_id)` and `INSERT … ON CONFLICT DO NOTHING`; derive `duplicates_skipped` from `rowCount`.
 - [ ] **M3 — client-controlled timestamps** (`communication/recieve.js`)
   Validate ISO-8601 and clamp to `now ± 24 h`; use `received_at` as the authoritative ordering field.
-- [ ] **M4 (rest) — coercion** (`recieve.js`, `send.js`)
-  `Number("")`, `true`, `"0x1F"` and `[7]` still pass as values; `payloads` arrays / `__proto__` pass; `request_id` is not type-checked. Use a schema validator: finite numbers, plain objects, strings for identifiers.
+- [ ] **M4 (rest) — coercion in `send.js`** (`communication/send.js`)
+  `Number(reqData.limit ?? 50)` still turns `true`, `[5]` and `"0x10"` into valid limits. Check the raw type first, and type-check `device.id` and `gateway_id`.
 - [ ] **M6 (sessions) — unbounded sessions** (`authLoginApp`)
   Every login creates a session; there is no cap or cleanup. Cap live sessions per user (revoke the oldest) and purge expired rows.
 - [ ] **M7 — public `/health`** (`communication/health.ts`)
@@ -62,7 +64,7 @@ Last updated: 2026-12-02 · current commit: `52b4da2`
 - [ ] **L3 — security headers** (`public/_headers`): CSP, `nosniff`, `Referrer-Policy`; compress the 806 KB image.
 - [ ] **L4 — Bearer scheme** (`auth.ts`, `recieve.js`, `send.js`): accept a case-insensitive scheme (`/^Bearer\s+/i`).
 - [ ] **L5 — HEAD `/health`**: allow `HEAD`.
-- [x] **L6 — readBody robustness**: `Buffer.concat` instead of per-chunk `toString()`, `aborted` handled, 64 KB byte cap enforced (see H3 partial).
+- [x] **L6 — readBody robustness**: `Buffer.concat` instead of per-chunk `toString()`, `aborted` handled, 64 KB byte cap enforced (see H3).
 - [ ] **L7 — duplicate secret material**: stop writing the hub-token hash into TiDB `gateways.hash`.
 - [ ] **L8 — missing `gateway_id`**: return `400` instead of `500`.
 - [ ] **L9 — route/path disclosure**: generic `404`; stop enumerating routes at `/auth`.

@@ -108,7 +108,7 @@ Action:         Block — duration 10 minutes
 - **Registration:** return the same `200 {"status":"ok"}` shape whether or not the name existed (don't create the row on collision). If `409` is kept for UX, accept the enumeration knowingly.
 - **Login:** when the user is missing or inactive, verify the supplied password against a **constant dummy scrypt hash** so latency is identical in every branch.
 
-### H3 — Unbounded request body and field lengths · *Open*
+### H3 — Unbounded request body and field lengths · *Fixed*
 **Where:** `local/readBody.ts`, `communication/recieve.js`
 **Evidence:**
 - `POST /auth/login/user` with a **50 MB** JSON body → parsed and answered (`401 Credentials invalid`). `readBody` concatenates every chunk into a string with no cap. Cloudflare's 100 MB ceiling is not a safe limit: the isolate has 128 MB of memory, so a sub-ceiling body still OOMs it.
@@ -120,6 +120,8 @@ Action:         Block — duration 10 minutes
 - Reject on `Content-Length > 64 KB` with `413` before reading; enforce the cap while streaming as well.
 - Schema-validate every field: `payloads` ≤ 100 entries; `sensor` ≤ 64, `unit` ≤ 16, `alert_type` ≤ 64, `description` ≤ 2 000, `request_id` ≤ 64, `device.id` ≤ 128; `timestamp` must parse as ISO-8601.
 - Reject non-plain-object payloads (arrays and `__proto__` keys currently pass — see M4).
+
+**Status:** Fixed. Bodies over 64 KB return `413`; `payloads` is a plain object capped at 100 entries; every field is type- and length-checked before the database connection opens.
 
 ### H4 — scrypt CPU exhaustion · *Accepted (edge control)*
 **Where:** `local/hasher.js` → `passverify` / `passhasher`
@@ -147,6 +149,8 @@ Action:         Block — duration 10 minutes
 **Evidence:** Payloads `{temp: 101, temp: 102, ghost: 103}` → response `500 Failed to process measurements`, yet **`101` was committed**. (`102` was silently dropped as a duplicate because it shared `request_id` + sensor with `101`.)
 **Impact:** Caller sees failure, database holds partial state; a retrying Pico W loops forever on the `ghost` payload while the others persist.
 **Fix:** `BEGIN … COMMIT / ROLLBACK` around the loop, **or** validate every payload (sensor exists, unit matches) *before* the first `INSERT`.
+
+**Status:** Fixed. All payloads resolve before the first write, and the writes run inside `BEGIN` / `COMMIT` with `ROLLBACK` on failure.
 
 ### M2 — Deduplication race (check-then-insert)
 **Where:** `communication/recieve.js`, duplicate check before `INSERT INTO measurements`
@@ -177,11 +181,15 @@ Action:         Block — duration 10 minutes
 
 **Fix:** Validate with a real schema library (zod / valibot / arktype). Require `typeof value === "number" && Number.isFinite(value)`, `Number.isInteger(limit)`, plain objects only (`Object.getPrototypeOf(x) === Object.prototype`), and strings for every identifier.
 
+**Status:** Partially fixed. `recieve.js` rejects non-number `value`s, non-string identifiers, arrays and `__proto__` keys. `send.js` still coerces `limit` with `Number()`.
+
 ### M5 — Client errors reported as `500`
 **Where:** `communication/recieve.js`, `communication/send.js`
 **Evidence:** Unknown sensor, wrong unit, unparseable timestamp, missing `alert_type`, and missing `gateway_id` (→ `D1_TYPE_ERROR: Type 'undefined'`) all return **`500 Internal server error`**. These are `400` / `404` / `422`-class errors.
 **Impact:** Breaks client retry logic (the Pico W will retry permanent errors), pollutes error-rate alerting, and masks genuine outages.
 **Fix:** Throw typed errors (`class ValidationError extends Error`) and map them to status codes in `worker.js`.
+
+**Status:** Partially fixed. `recieve.js` returns `400` / `404` / `422` (and `403` for an inactive gateway); `send.js` still returns `500` for client errors.
 
 ### M6 — Unbounded resource creation per account
 **Where:** `authLoginHub`, `authLoginApp`

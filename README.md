@@ -100,6 +100,43 @@ Content-Type: application/json
 
 The server validates the gateway and stores incoming measurements or alerts in TiDB.
 
+Example measurement:
+
+```json
+{
+    "version": "1.0",
+    "request_id": "req-1",
+    "timestamp": "2026-12-02T12:00:00Z",
+    "device": { "id": "pico-001" },
+    "action": "sensor.measurement",
+    "payloads": {
+        "1": { "sensor": "light", "value": 1820, "unit": "raw" }
+    }
+}
+```
+
+Alerts use `"action": "sensor.alert"` with `alert_type`, `severity` (`info`, `warning`, `critical`), an optional `description` and an optional `sensor`.
+
+Rules:
+
+- `payloads` must be an object with 1 to 100 entries. Arrays are rejected.
+- `value` must be a JSON number. The firmware has to send `32768`, not `"32768"`; strings are rejected, not converted.
+- `timestamp` must be ISO-8601.
+- Maximum lengths: `request_id` 64, `device.id` 128, `sensor` 64, `unit` 16, `alert_type` 64, `description` 2000.
+- Request bodies are capped at 64 KB.
+
+Every payload is validated before the first database write, and the writes run in one transaction.
+
+| Status | Meaning |
+|---|---|
+| `200` | Stored, or duplicate skipped |
+| `400` | Malformed body or field |
+| `403` | Gateway inactive or unknown |
+| `404` | Device or sensor unknown |
+| `413` | Body over 64 KB |
+| `422` | Unit mismatch or invalid severity |
+| `500` | Database failure |
+
 ### Get sensor data
 
 `POST /api/get-data`
@@ -176,6 +213,7 @@ A code is valid while `used_at IS NULL` and `is_active = 1`. Registration requir
 - Only token hashes are stored.
 - Invalid login attempts return a generic error.
 - User and gateway tokens are validated on API requests.
+- Sensor payloads are validated before any write and stored in one transaction.
 - Auth endpoints are rate limited via the `AUTH_LIMIT` binding.
 - Cloudflare enforces HTTPS.
 - Hyperdrive connects to TiDB using TLS.
