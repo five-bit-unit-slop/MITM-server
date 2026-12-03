@@ -14,6 +14,11 @@
 			"name": "AUTH_LIMIT",
 			"namespace_id": "312",
 			"simple": { "limit": 60, "period": 60 }
+		},
+		{
+			"name": "API_LIMIT",
+			"namespace_id": "313",
+			"simple": { "limit": 120, "period": 60 }
 		}
 	],
 	"observability": {

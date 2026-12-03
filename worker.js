@@ -113,29 +113,78 @@ const server = http.createServer(async (req, res) => {
 const nodeHandler = httpServerHandler(server);
 
 // Rate limiting: https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/
-const AUTH_RATE_LIMIT_PATHS = new Set([
-    "/auth/login/user",
-    "/auth/login/hub",
-    "/auth/register"
+const RATE_LIMITS = new Map([
+    ["/auth/login/user", { ip: "AUTH_LIMIT" }],
+    ["/auth/login/hub", { ip: "AUTH_LIMIT" }],
+    ["/auth/register", { ip: "AUTH_LIMIT" }],
+    ["/api/sensor-data", { ip: "API_LIMIT", token: "API_LIMIT" }],
+    ["/api/get-data", { ip: "API_LIMIT", token: "API_LIMIT" }],
+    ["/health", { ip: "API_LIMIT" }]
 ]);
+
+async function tokenKey(request) {
+    const authHeader = request.headers.get("Authorization");
+
+    if (!authHeader || !authHeader.startsWith("Bearer ")) {
+        return null;
+    }
+
+    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(authHeader.slice(7)));
+
+    return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+async function allow(env, pathname, request, rules) {
+    const clientIp = request.headers.get("CF-Connecting-IP") ?? "unknown";
+    const checks = [[rules.ip, `ip:${clientIp}:${pathname}`]];
+
+    if (rules.token) {
+        const token = await tokenKey(request);
+
+        if (token) {
+            checks.push([rules.token, `token:${token}:${pathname}`]);
+        }
+    }
+
+    for (const [binding, key] of checks) {
+        const limiter = env[binding];
+
+        if (!limiter) {
+            console.error(`Rate limit binding ${binding} is unavailable.`);
+            continue;
+        }
+
+        try {
+            const { success } = await limiter.limit({ key });
+
+            if (!success) {
+                return false;
+            }
+        } catch (error) {
+            console.error(`Rate limit binding ${binding} failed.`, error);
+        }
+    }
+
+    return true;
+}
+
+function tooManyRequests() {
+    return new Response(JSON.stringify({ error: "Too many requests. Try again later." }), {
+        status: 429,
+        headers: {
+            "Content-Type": "application/json",
+            "Retry-After": "60"
+        }
+    });
+}
 
 export default {
     async fetch(request, env, ctx) {
         const { pathname } = new URL(request.url);
+        const rules = RATE_LIMITS.get(pathname);
 
-        if (AUTH_RATE_LIMIT_PATHS.has(pathname)) {
-            const clientIp = request.headers.get("CF-Connecting-IP") ?? "unknown";
-            const { success } = await env.AUTH_LIMIT.limit({ key: `${clientIp}:${pathname}` });
-
-            if (!success) {
-                return new Response(JSON.stringify({ error: "Too many requests. Try again later." }), {
-                    status: 429,
-                    headers: {
-                        "Content-Type": "application/json",
-                        "Retry-After": "60"
-                    }
-                });
-            }
+        if (rules && !(await allow(env, pathname, request, rules))) {
+            return tooManyRequests();
         }
 
         return nodeHandler.fetch(request, env, ctx);
