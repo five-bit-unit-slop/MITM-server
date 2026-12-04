@@ -93,9 +93,9 @@ Hub tokens expire after 30 days. A user token can manage them with:
 
 - `POST /auth/gateway/list` — list gateways.
 - `POST /auth/gateway/revoke` — revoke a gateway (`{"gateway_id": "..."}`).
-- `POST /auth/gateway/rotate` — issue a new hub token for a gateway (`{"gateway_id": "..."}`).
+- `POST /auth/gateway/rotate` — issue a new hub token for a gateway (`{"gateway_id": "..."}`). Rotating an expired gateway still counts toward the **3 active gateways** cap.
 
-Expired gateway credentials are deleted by the nightly cron.
+Expired gateway credentials are deleted by the daily `04:00 UTC` cron.
 
 ## Sending and Receiving Data
 

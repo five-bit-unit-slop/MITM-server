@@ -421,13 +421,15 @@ export async function authGatewayRotate(req,res,env) {
 
     const token = generateToken("hub");
     const tokenHash = await sha256hasher(token);
+    const now = new Date().toISOString();
     const expiresAt = new Date(Date.now() + GATEWAY_LIFETIME_DAYS * 24 * 60 * 60 * 1000).toISOString();
 
+    // rotating an expired gateway must still respect the 3 active gateway cap
     let rotated;
     try {
         rotated = await env.smart_system_identity
-            .prepare("UPDATE GatewayCredentials SET token_hash = ?, expires_at = ? WHERE gateway_id = ? AND owner_user_id = ? AND is_active = 1 AND is_revoked = 0;")
-            .bind(tokenHash, expiresAt, gatewayId, user.user_id)
+            .prepare("UPDATE GatewayCredentials SET token_hash = ?, expires_at = ? WHERE gateway_id = ? AND owner_user_id = ? AND is_active = 1 AND is_revoked = 0 AND ((expires_at IS NOT NULL AND expires_at > ?) OR (SELECT COUNT(*) FROM GatewayCredentials WHERE owner_user_id = ? AND gateway_id <> ? AND is_active = 1 AND COALESCE(is_revoked, 0) = 0 AND (expires_at IS NULL OR expires_at > ?)) < ?);")
+            .bind(tokenHash, expiresAt, gatewayId, user.user_id, now, user.user_id, gatewayId, now, MAX_GATEWAYS_PER_USER)
             .run();
     } catch (e) {
         console.error("Gateways: Rotate failed:", e);
@@ -437,8 +439,26 @@ export async function authGatewayRotate(req,res,env) {
     }
 
     if (rotated.meta.changes === 0) {
-        res.writeHead(404, {"Content-Type": "application/json"});
-        res.end(JSON.stringify({error: "Gateway does not exist."}));
+        let existing;
+        try {
+            existing = await env.smart_system_identity
+                .prepare("SELECT gateway_id FROM GatewayCredentials WHERE gateway_id = ? AND owner_user_id = ? AND is_active = 1 AND is_revoked = 0;")
+                .bind(gatewayId, user.user_id)
+                .first();
+        } catch (e) {
+            console.error("Gateways: Rotate lookup failed:", e);
+            res.writeHead(500, {"Content-Type": "application/json"});
+            res.end(JSON.stringify({error: "Internal server error."}));
+            return;
+        }
+
+        if (existing) {
+            res.writeHead(409, {"Content-Type": "application/json"});
+            res.end(JSON.stringify({error: `Hub limit reached (max ${MAX_GATEWAYS_PER_USER} active hubs per user).`}));
+        } else {
+            res.writeHead(404, {"Content-Type": "application/json"});
+            res.end(JSON.stringify({error: "Gateway does not exist."}));
+        }
         return;
     }
 
@@ -496,7 +516,7 @@ export async function loginValidation(env,input) {
         throw new Error("401");
     }
 
-    if (result.expires_at && new Date(result.expires_at) < new Date()) {
+    if (!result.expires_at || new Date(result.expires_at) < new Date()) { // null expiry comes from the old worker, treat it as dead
         await env.smart_system_identity
         .prepare(`UPDATE ${tokenType} SET is_revoked = 1 WHERE token_hash = ?;`) //same here
         .bind(tokenHash)

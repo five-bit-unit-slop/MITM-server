@@ -2,14 +2,14 @@
 
 Tracks the findings in [AUDIT_FINDINGS.md](../AUDIT_FINDINGS.md) and [Arena-assessment.md](./Arena-assessment.md).
 
-Last updated: 2026-12-04 · current commit: `07f0e8b`
+Last updated: 2026-12-04 · deployed Worker version: `58f8a333`
 
 ## Done
 
 - [x] **H2 (login) — username enumeration via timing** (`local/auth.ts` → `authLoginApp`)
   Missing and inactive users now verify the supplied password against `DUMMY_PASSWORD_HASH`, so scrypt runs on every login. All failures return the same generic `401 Credentials invalid`. The secret is set on the Worker.
-- [x] **M6 (gateways) — unbounded gateway creation** (`authLoginHub`)
-  Maximum 3 active gateways per user, enforced atomically in the `INSERT`. Inactive, revoked and expired rows do not count toward the cap.
+- [x] **M6 (gateways) — unbounded gateway creation** (`authLoginHub`, `authGatewayRotate`)
+  Maximum 3 active gateways per user, enforced atomically in the `INSERT` and the rotate `UPDATE`. Inactive, revoked and expired rows do not count toward the cap; rotating an expired gateway only succeeds when there is room.
 - [x] **M4 (partial) — `limit` coercion** (`communication/send.js`)
   `limit` must be an integer between 1 and 100.
 - [x] **Activation codes required for registration** (`authRegister`)
