@@ -119,7 +119,7 @@ Example measurement:
 ```json
 {
     "version": "1.0",
-    "request_id": "req-1",
+    "request_id": "3f1c9b2e-7d4a-4c8e-9f6b-1a2d3c4b5e6f",
     "timestamp": "2026-12-02T12:00:00Z",
     "device": { "id": "pico-001" },
     "action": "sensor.measurement",
@@ -134,6 +134,7 @@ Alerts use `"action": "sensor.alert"` with `alert_type`, `severity` (`info`, `wa
 Rules:
 
 - `payloads` must be an object with 1 to 100 entries. Arrays are rejected.
+- `request_id` must be a UUID; the TiDB column is `uuid`.
 - `value` must be a JSON number. The firmware has to send `32768`, not `"32768"`; strings are rejected, not converted.
 - `timestamp` must be ISO-8601.
 - Maximum lengths: `request_id` 64, `device.id` 128, `sensor` 64, `unit` 16, `alert_type` 64, `description` 2000.
