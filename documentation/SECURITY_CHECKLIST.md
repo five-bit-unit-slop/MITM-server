@@ -2,14 +2,14 @@
 
 Tracks the findings in [AUDIT_FINDINGS.md](../AUDIT_FINDINGS.md) and [Arena-assessment.md](./Arena-assessment.md).
 
-Last updated: 2026-12-02 · current commit: `9e5ad32`
+Last updated: 2026-12-04 · current commit: `07f0e8b`
 
 ## Done
 
 - [x] **H2 (login) — username enumeration via timing** (`local/auth.ts` → `authLoginApp`)
   Missing and inactive users now verify the supplied password against `DUMMY_PASSWORD_HASH`, so scrypt runs on every login. All failures return the same generic `401 Credentials invalid`. The secret is set on the Worker.
 - [x] **M6 (gateways) — unbounded gateway creation** (`authLoginHub`)
-  Maximum 3 active gateways per user, enforced atomically in the `INSERT`. Inactive and revoked rows do not count toward the cap.
+  Maximum 3 active gateways per user, enforced atomically in the `INSERT`. Inactive, revoked and expired rows do not count toward the cap.
 - [x] **M4 (partial) — `limit` coercion** (`communication/send.js`)
   `limit` must be an integer between 1 and 100.
 - [x] **Activation codes required for registration** (`authRegister`)
@@ -30,32 +30,27 @@ Last updated: 2026-12-02 · current commit: `9e5ad32`
   `value` must be a finite JSON number, `request_id` and `device.id` are strings, and `payloads` must be a plain object. Arrays, `__proto__` keys and `"32768"`-style strings are rejected.
 - [x] **M5 (partial) — client errors as `500`** (`communication/recieve.js`)
   Validation and lookup failures now return `400` / `404` / `422`, and an inactive gateway returns `403`. Only real database failures return `500`.
-
-## Priority 1 — do next
-
-- [ ] **H1 / H4 — edge rate limiting** (Cloudflare dashboard + versioned config)
-  An app-level `AUTH_LIMIT` binding is in place (60 requests/60 s per IP and path), but the stricter edge rule from Arena §1.3 is still recommended: `POST /auth/login/user`, `/auth/login/hub`, `/auth/register`; 5 requests/min per IP; block for 10 min. Codify it via the Rulesets API or Terraform.
-- [ ] **M5 (rest) — client errors as `500`** (`communication/send.js`)
-  Unknown sensor/device, wrong unit and unparseable timestamps still return `500`. Map them to `400` / `404` / `422` the same way `recieve.js` does now.
-
-## Priority 2 — next
-
-- [ ] **H5 — gateway token lifecycle** (`authLoginHub`, `loginValidation`)
-  `is_revoked` now exists on `GatewayCredentials`, but there is still no `expires_at`, rotation, listing or revoke endpoint. Add those and a purge cron. The 3-gateway cap is only a partial mitigation.
-- [ ] **M2 — deduplication race** (`communication/recieve.js`)
-  Check-then-insert allows duplicate `(request_id, sensor_id)` rows. Add `UNIQUE (request_id, sensor_id)` and `INSERT … ON CONFLICT DO NOTHING`; derive `duplicates_skipped` from `rowCount`.
-- [ ] **M3 — client-controlled timestamps** (`communication/recieve.js`)
-  Validate ISO-8601 and clamp to `now ± 24 h`; use `received_at` as the authoritative ordering field.
-- [ ] **M4 (rest) — coercion in `send.js`** (`communication/send.js`)
-  `Number(reqData.limit ?? 50)` still turns `true`, `[5]` and `"0x10"` into valid limits. Check the raw type first, and type-check `device.id` and `gateway_id`.
-- [ ] **M6 (sessions) — unbounded sessions** (`authLoginApp`)
-  Every login creates a session; there is no cap or cleanup. Cap live sessions per user (revoke the oldest) and purge expired rows.
-- [ ] **M7 — public `/health`** (`communication/health.ts`)
-  Leaks database status and opens a Hyperdrive connection per hit. Require auth or an internal secret; cache the result for 10–30 s; keep a cheap liveness endpoint separate.
-- [ ] **M9 — username policy** (`authRegister`)
-  Whitespace-only names, control characters, ANSI escapes, homoglyphs and case-variant duplicates are accepted. Enforce `^[a-zA-Z0-9_.-]{3,32}$`, NFKC-normalise, and compare case-insensitively for uniqueness.
-- [ ] **M10 — password policy** (`authRegister`)
-  Single-character passwords are accepted. Require 8–10+ characters and reject common/breached passwords.
+- [x] **M5 (rest) — client errors as `500`** (`communication/send.js`)
+  `gateway_id` and `device.id` are type- and length-checked, and `limit` must be a raw integer. Malformed bodies return `400`, unknown devices `404`, unowned or inactive gateways `403`; only real database failures return `500`.
+- [x] **M4 (rest) — coercion in `send.js`** (`communication/send.js`)
+  `limit` no longer goes through `Number()`, so `true`, `[5]` and `"0x10"` are rejected. `device.id` and `gateway_id` are type-checked too.
+- [x] **L8 — missing `gateway_id`** (`communication/send.js`)
+  Returns `400` instead of `500`.
+- [x] **H5 — gateway token lifecycle** (`authLoginHub`, `loginValidation`, `auth.ts`, `worker.js`)
+  Gateway credentials have a 30-day `expires_at`; expired tokens are revoked on use and purged by the 04:00 UTC cron. `/auth/gateway/list`, `/auth/gateway/revoke` and `/auth/gateway/rotate` list, revoke and rotate a user's gateways.
+- [x] **M2 — deduplication race** (`communication/recieve.js`)
+  Inserts use `INSERT … ON CONFLICT (request_id, sensor_id) DO NOTHING`, and `duplicates_skipped` comes from `rowCount`. The TiDB migration drops the old single-column unique on `request_id` and keeps the composite index.
+- [x] **M3 — client-controlled timestamps** (`communication/recieve.js`, `communication/send.js`)
+  Incoming timestamps are clamped to `now ± 24 h`; reads order by server-side `received_at` (also added to `alerts`) instead of client time.
+- [x] **M6 (sessions) — unbounded sessions** (`authLoginApp`, `worker.js`)
+  Only the newest 5 `UserSessions` rows per user stay live; older ones are revoked in the same D1 batch. The 04:00 UTC cron deletes expired and revoked sessions.
+- [x] **M7 — public `/health`** (`communication/health.ts`, `worker.js`)
+  `/health` requires a bearer token and caches the D1/TiDB check for 15 s. `/health/live` is the cheap public liveness endpoint.
+- [x] **M9 — username policy** (`authRegister`)
+  Usernames are NFKC-normalised, must match `^[a-zA-Z0-9_.-]{3,32}$`, are compared case-insensitively, and reserved names such as `admin`, `root` and `system` are rejected.
+- [x] **M10 — password policy** (`authRegister`)
+  Passwords must be at least 10 characters and are checked against a small common-password list.
+- [x] **L5 — HEAD `/health`**: `HEAD` is allowed on `/health` and `/health/live`.
 
 ## Priority 3 — hygiene
 
@@ -63,16 +58,18 @@ Last updated: 2026-12-02 · current commit: `9e5ad32`
 - [ ] **L2 — profanity** (`worker.js` 405 bodies, `public/robots.txt`): use neutral wording.
 - [ ] **L3 — security headers** (`public/_headers`): CSP, `nosniff`, `Referrer-Policy`; compress the 806 KB image.
 - [ ] **L4 — Bearer scheme** (`auth.ts`, `recieve.js`, `send.js`): accept a case-insensitive scheme (`/^Bearer\s+/i`).
-- [ ] **L5 — HEAD `/health`**: allow `HEAD`.
 - [x] **L6 — readBody robustness**: `Buffer.concat` instead of per-chunk `toString()`, `aborted` handled, 64 KB byte cap enforced (see H3).
 - [ ] **L7 — duplicate secret material**: stop writing the hub-token hash into TiDB `gateways.hash`.
-- [ ] **L8 — missing `gateway_id`**: return `400` instead of `500`.
 - [ ] **L9 — route/path disclosure**: generic `404`; stop enumerating routes at `/auth`.
 - [ ] **L10 — Pico W plaintext UDP**: TLS/DTLS or a signed-challenge scheme before real deployment.
-- [ ] **L11 — migrations**: add `migrations/` for D1 (`Users`, `UserSessions`, `GatewayCredentials`, `ActivationCodes`) and the TiDB schema. Remote D1 currently has `GatewayCredentials.is_revoked` applied ad hoc.
+- [x] **L11 — migrations**: baseline D1/TiDB schemas still live in `Smart-System/docs/...`; `migrations/` now holds the security-fix deltas. D1 and TiDB migrations were applied remotely on 2026-12-04.
 - [ ] **AUDIT #3 — token validation timing** (`/auth/login/hub`): valid tokens do extra work (gateway + TiDB writes). Rate-limit and/or equalise the path; low priority.
 - [ ] **Local dev secret**: add `DUMMY_PASSWORD_HASH` to `.dev.vars` (the production secret already exists).
 - [ ] **Optional**: hash activation codes at rest — they are currently stored in plaintext, unlike tokens.
+
+## Not possible
+
+- **H1 / H4 — edge rate limiting**: not possible. An app-level `AUTH_LIMIT` binding is in place (60 requests/60 s per IP and path), but the stricter edge rule from Arena §1.3 is still recommended: `POST /auth/login/user`, `/auth/login/hub`, `/auth/register`; 5 requests/min per IP; block for 10 min. Codify it via the Rulesets API or Terraform.
 
 ## Accepted / not a vulnerability
 

@@ -54,15 +54,33 @@ export async function sql_to_data(req, res, env) {
         return;
     };
 
-    if (!reqData || reqData.version !== "1.0" || (reqData.action !== "sensor.measurement" && reqData.action !== "sensor.alert") || !reqData.device?.id) {
+    if (!reqData || typeof reqData !== "object" || Array.isArray(reqData)) {
+        res.writeHead(400, {"Content-Type": "application/json"});
+        res.end(JSON.stringify({error: "Request body must be a JSON object."}));
+        return;
+    }
+
+    if (reqData.version !== "1.0" || (reqData.action !== "sensor.measurement" && reqData.action !== "sensor.alert")) {
         res.writeHead(400, {"Content-Type": "application/json"});
         res.end(JSON.stringify({error: "Invalid request body."}));
         return;
     }
 
-    const limit = Number(reqData.limit ?? 50);
+    if (typeof reqData.gateway_id !== "string" || reqData.gateway_id.length === 0) { // missing gateway_id used to blow up as a 500 in the D1 bind
+        res.writeHead(400, {"Content-Type": "application/json"});
+        res.end(JSON.stringify({error: "Invalid gateway_id."}));
+        return;
+    }
 
-    if (!Number.isInteger(limit) || limit < 1 || limit > 100) {
+    if (!reqData.device || typeof reqData.device !== "object" || Array.isArray(reqData.device) || typeof reqData.device.id !== "string" || reqData.device.id.length === 0 || reqData.device.id.length > 128) { // device.id has to be a string or pg gets garbage
+        res.writeHead(400, {"Content-Type": "application/json"});
+        res.end(JSON.stringify({error: "Invalid device id."}));
+        return;
+    }
+
+    const limit = reqData.limit ?? 50; // no Number() here, otherwise true, [5] and "0x10" all become valid limits lol
+
+    if (typeof limit !== "number" || !Number.isInteger(limit) || limit < 1 || limit > 100) {
         res.writeHead(400, {"Content-Type": "application/json"});
         res.end(JSON.stringify({error: "Invalid limit."}));
         return;
@@ -124,7 +142,7 @@ export async function sql_to_data(req, res, env) {
                 FROM measurements m
                 JOIN sensors s ON m.sensor_id = s.id
                 WHERE s.device_id = $1 AND s.is_active = TRUE
-                ORDER BY m.measured_at DESC
+                ORDER BY m.received_at DESC
                 LIMIT $2`,
                 [deviceId, limit]
             );
@@ -143,7 +161,7 @@ export async function sql_to_data(req, res, env) {
                 FROM alerts a
                 LEFT JOIN sensors s ON a.sensor_id = s.id
                 WHERE a.device_id = $1
-                ORDER BY a.created_at DESC
+                ORDER BY a.received_at DESC
                 LIMIT $2`,
                 [deviceId, limit]
             );

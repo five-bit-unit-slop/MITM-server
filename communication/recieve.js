@@ -35,6 +35,13 @@ function isTimestamp(value) {
     return Number.isFinite(Date.parse(value));
 }
 
+function clampTimestamp(value) {
+    const now = Date.now();
+    const day = 24 * 60 * 60 * 1000;
+
+    return new Date(Math.min(Math.max(Date.parse(value), now - day), now + day)).toISOString(); // clients lie about time, keep it within a day
+}
+
 function validateEnvelope(reqData) {
     if (!isPlainObject(reqData)) {
         throw clientError(400, "Request body must be a JSON object.");
@@ -204,6 +211,8 @@ export async function data_to_sql(req, res, env) {
         return;
     }
 
+    const measuredAt = clampTimestamp(reqData.timestamp);
+
     const client = new Client({connectionString: env.HYPERDRIVE.connectionString});
 
     try {
@@ -286,32 +295,27 @@ export async function data_to_sql(req, res, env) {
 
             if (reqData.action === "sensor.measurement") {
                 for (const row of rows) {
-                    const duplicate = await client.query(
-                        "SELECT id FROM measurements WHERE request_id = $1 AND sensor_id = $2",
-                        [reqData.request_id, row.sensorId]
-                    );
-
-                    if (duplicate.rows.length > 0) {
-                        duplicates++;
-                        continue;
-                    }
-
-                    await client.query(
+                    const insert = await client.query(
                         `INSERT INTO measurements
-                        (id, sensor_id, request_id, value, unit, measured_at)
-                        VALUES ($1, $2, $3, $4, $5, $6)`,
-                        [crypto.randomUUID(), row.sensorId, reqData.request_id, row.value, row.unit, reqData.timestamp]
+                        (id, sensor_id, request_id, value, unit, measured_at, received_at)
+                        VALUES ($1, $2, $3, $4, $5, $6, now())
+                        ON CONFLICT (request_id, sensor_id) DO NOTHING`,
+                        [crypto.randomUUID(), row.sensorId, reqData.request_id, row.value, row.unit, measuredAt]
                     );
 
-                    received++;
+                    if (insert.rowCount === 0) {
+                        duplicates++;
+                    } else {
+                        received++;
+                    }
                 }
             } else {
                 for (const row of rows) {
                     await client.query(
                         `INSERT INTO alerts
-                        (id, device_id, sensor_id, alert_type, description, severity, created_at)
-                        VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-                        [crypto.randomUUID(), deviceId, row.sensorId, row.alertType, row.description, row.severity, reqData.timestamp]
+                        (id, device_id, sensor_id, alert_type, description, severity, created_at, received_at)
+                        VALUES ($1, $2, $3, $4, $5, $6, $7, now())`,
+                        [crypto.randomUUID(), deviceId, row.sensorId, row.alertType, row.description, row.severity, measuredAt]
                     );
 
                     received++;

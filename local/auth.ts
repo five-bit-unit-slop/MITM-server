@@ -3,7 +3,13 @@ import { passhasher, passverify, sha256hasher } from "../local/hasher.js";
 import { Client } from "pg";
 
 const MAX_GATEWAYS_PER_USER = 3;
+const GATEWAY_LIFETIME_DAYS = 30; // rotate after 30 days, purge cron cleans the rest
+const MAX_SESSIONS_PER_USER = 5; // oldest sessions get revoked
+const MIN_PASSWORD_LENGTH = 10;
 const ACTIVATION_CODE_FORMAT = /^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{4}-[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{4}-[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{4}$/; //reggex for activation code
+const USERNAME_FORMAT = /^[a-zA-Z0-9_.-]{3,32}$/; // no spaces or weird shit
+const RESERVED_USERNAMES = new Set(["admin", "administrator", "root", "sysadmin", "system", "support", "help", "moderator", "mod", "owner", "staff", "security", "info", "contact", "webmaster", "postmaster", "hostmaster", "test", "guest", "user", "api", "www", "mail", "null", "undefined"]); // admin and other hot names
+const COMMON_PASSWORDS = new Set(["password", "password1", "password123", "12345678", "123456789", "1234567890", "qwerty123", "qwertyuiop", "letmein", "welcome", "admin123", "iloveyou", "monkey", "dragon", "football", "baseball", "abc123", "111111", "000000", "changeme"]); // top 20 shit passwords
 
 export async function authLoginApp(req,res,env) {
     let allowLogin;
@@ -67,11 +73,13 @@ export async function authLoginApp(req,res,env) {
         return;
     }
 
+    const username = data.username.normalize("NFKC");
+
     let result_select_username;
     try {
         result_select_username = await env.smart_system_identity
-            .prepare("SELECT * FROM Users WHERE Username = ?")
-            .bind(data.username)
+            .prepare("SELECT * FROM Users WHERE username = ? COLLATE NOCASE")
+            .bind(username)
             .run();
     } catch (error) {
         console.error("Login: D1 username lookup failed:", error);
@@ -108,10 +116,14 @@ export async function authLoginApp(req,res,env) {
         const tokenHash = await sha256hasher(token);
         const expiresAt = new Date(Date.now() + 60 * 60 * 1000).toISOString();
 
-        await env.smart_system_identity
-            .prepare("INSERT INTO UserSessions (ID, user_id, token_hash, expires_at) VALUES (?, ?, ?, ?)")
-            .bind(crypto.randomUUID(), user.ID, tokenHash, expiresAt)
-            .run();
+        await env.smart_system_identity.batch([
+            env.smart_system_identity
+                .prepare("INSERT INTO UserSessions (ID, user_id, token_hash, expires_at) VALUES (?, ?, ?, ?)")
+                .bind(crypto.randomUUID(), user.ID, tokenHash, expiresAt),
+            env.smart_system_identity
+                .prepare("UPDATE UserSessions SET is_revoked = 1 WHERE user_id = ? AND is_revoked = 0 AND ID NOT IN (SELECT ID FROM UserSessions WHERE user_id = ? AND is_revoked = 0 ORDER BY created_at DESC, rowid DESC LIMIT ?);") // keep only the newest sessions
+                .bind(user.ID, user.ID, MAX_SESSIONS_PER_USER)
+        ]);
 
         res.writeHead(200, {"Content-Type": "application/json"});
         res.end(JSON.stringify({status: "ok", token: token, expires_at: expiresAt}));
@@ -185,6 +197,7 @@ export async function authLoginHub(req,res,env) {
     // Generate gateway credentials
     const gatewayId = crypto.randomUUID();
     const token4Hub = generateToken("hub");
+    const expiresAt = new Date(Date.now() + GATEWAY_LIFETIME_DAYS * 24 * 60 * 60 * 1000).toISOString();
 
     // Hash hub token
     let hubTokenHash;
@@ -202,8 +215,8 @@ export async function authLoginHub(req,res,env) {
     let gatewayInsert;
     try {
         gatewayInsert = await env.smart_system_identity
-            .prepare("INSERT INTO GatewayCredentials (gateway_id, owner_user_id, token_hash, is_active, is_revoked) SELECT ?, ?, ?, 1, 0 WHERE (SELECT COUNT(*) FROM GatewayCredentials WHERE owner_user_id = ? AND is_active = 1 AND COALESCE(is_revoked, 0) = 0) < ?;")
-            .bind(gatewayId, user.user_id, hubTokenHash, user.user_id, MAX_GATEWAYS_PER_USER)
+            .prepare("INSERT INTO GatewayCredentials (gateway_id, owner_user_id, token_hash, is_active, is_revoked, expires_at) SELECT ?, ?, ?, 1, 0, ? WHERE (SELECT COUNT(*) FROM GatewayCredentials WHERE owner_user_id = ? AND is_active = 1 AND COALESCE(is_revoked, 0) = 0 AND (expires_at IS NULL OR expires_at > ?)) < ?;")
+            .bind(gatewayId, user.user_id, hubTokenHash, expiresAt, user.user_id, new Date().toISOString(), MAX_GATEWAYS_PER_USER)
             .run();
     } catch (e) {
         console.error("Login: Gateway registration failed:", e);
@@ -266,11 +279,185 @@ export async function authLoginHub(req,res,env) {
 
     // Return original token to hub
     res.writeHead(200, {"Content-Type": "application/json"});
-    res.end(JSON.stringify({
-        status: "ok",
-        gateway_id: gatewayId,
-        token: token4Hub
-    }));
+    res.end(JSON.stringify({status:"ok",gateway_id:gatewayId,token: token4Hub,expires_at: expiresAt}));
+}
+
+
+async function authUser(req,res,env) {
+    const authHeader = req.headers.authorization;
+
+    if (!authHeader || !authHeader.startsWith("Bearer ")) {
+        res.writeHead(401, {"Content-Type": "application/json"});
+        res.end(JSON.stringify({auth: "Missing or invalid Authorization header."}));
+        return null;
+    }
+
+    const token = authHeader.slice(7);
+
+    if (!/^5bus_u_[0-9a-f]{64}$/.test(token)) {
+        res.writeHead(401, {"Content-Type": "application/json"});
+        res.end(JSON.stringify({auth: "Invalid bearer token."}));
+        return null;
+    }
+
+    const loginData = await loginValidation(env, token);
+
+    if (loginData.auth === "blocked") {
+        res.writeHead(401, {"Content-Type": "application/json"});
+        res.end(JSON.stringify({auth: "Invalid bearer token."}));
+        return null;
+    }
+
+    if (loginData.auth === "Internal server error") {
+        res.writeHead(500, {"Content-Type": "application/json"});
+        res.end(JSON.stringify({error: "Internal server error."}));
+        return null;
+    }
+
+    return loginData;
+}
+
+
+async function readGatewayId(req,res) {
+    let data;
+    try {
+        data = JSON.parse(await readBody(req));
+    } catch (e) {
+        if ((e as { code?: string }).code === "BODY_TOO_LARGE") {
+            res.writeHead(413, {"Content-Type": "application/json"});
+            res.end(JSON.stringify({error: "Request body too large."}));
+            return null;
+        }
+
+        console.error("Gateway: Request body parsing failed:", e);
+        res.writeHead(400, {"Content-Type": "application/json"});
+        res.end(JSON.stringify({error: "Malformed request body."}));
+        return null;
+    }
+
+    if (!data || typeof data !== "object" || Array.isArray(data) || typeof data.gateway_id !== "string" || data.gateway_id.length === 0) {
+        res.writeHead(400, {"Content-Type": "application/json"});
+        res.end(JSON.stringify({error: "Invalid gateway_id."}));
+        return null;
+    }
+
+    return data.gateway_id;
+}
+
+
+export async function authGatewayList(req,res,env) {
+    const user = await authUser(req,res,env);
+    if (!user) return;
+
+    let gateways;
+    try {
+        gateways = await env.smart_system_identity
+            .prepare("SELECT gateway_id, created_at, last_seen_at, expires_at, is_active, is_revoked FROM GatewayCredentials WHERE owner_user_id = ? ORDER BY created_at DESC;")
+            .bind(user.user_id)
+            .all();
+    } catch (e) {
+        console.error("Gateways: List failed:", e);
+        res.writeHead(500, {"Content-Type": "application/json"});
+        res.end(JSON.stringify({error: "Internal server error."}));
+        return;
+    }
+
+    res.writeHead(200, {"Content-Type": "application/json"});
+    res.end(JSON.stringify({status:"ok",gateways: gateways.results}));
+}
+
+
+export async function authGatewayRevoke(req,res,env) {
+    const user = await authUser(req,res,env);
+    if (!user) return;
+
+    const gatewayId = await readGatewayId(req,res);
+    if (!gatewayId) return;
+
+    let revoked;
+    try {
+        revoked = await env.smart_system_identity
+            .prepare("UPDATE GatewayCredentials SET is_active = 0, is_revoked = 1 WHERE gateway_id = ? AND owner_user_id = ?;")
+            .bind(gatewayId, user.user_id)
+            .run();
+    } catch (e) {
+        console.error("Gateways: Revoke failed:", e);
+        res.writeHead(500, {"Content-Type": "application/json"});
+        res.end(JSON.stringify({error: "Internal server error."}));
+        return;
+    }
+
+    if (revoked.meta.changes === 0) {
+        res.writeHead(404, {"Content-Type": "application/json"});
+        res.end(JSON.stringify({error: "Gateway does not exist."}));
+        return;
+    }
+
+    const client = new Client({connectionString: env.HYPERDRIVE.connectionString}); // TiDB revoke is best effort, the D1 token is already dead
+    try {
+        await client.connect();
+        await client.query("UPDATE gateways SET is_active = FALSE WHERE id = $1", [gatewayId]);
+    } catch (e) {
+        console.error("Gateways: TiDB revoke failed:", e);
+    } finally {
+        try {
+            await client.end();
+        } catch (e) {
+            console.error("Gateways: TiDB connection closing failed:", e);
+        }
+    }
+
+    res.writeHead(200, {"Content-Type": "application/json"});
+    res.end(JSON.stringify({status:"ok",gateway_id:gatewayId}));
+}
+
+
+export async function authGatewayRotate(req,res,env) {
+    const user = await authUser(req,res,env);
+    if (!user) return;
+
+    const gatewayId = await readGatewayId(req,res);
+    if (!gatewayId) return;
+
+    const token = generateToken("hub");
+    const tokenHash = await sha256hasher(token);
+    const expiresAt = new Date(Date.now() + GATEWAY_LIFETIME_DAYS * 24 * 60 * 60 * 1000).toISOString();
+
+    let rotated;
+    try {
+        rotated = await env.smart_system_identity
+            .prepare("UPDATE GatewayCredentials SET token_hash = ?, expires_at = ? WHERE gateway_id = ? AND owner_user_id = ? AND is_active = 1 AND is_revoked = 0;")
+            .bind(tokenHash, expiresAt, gatewayId, user.user_id)
+            .run();
+    } catch (e) {
+        console.error("Gateways: Rotate failed:", e);
+        res.writeHead(500, {"Content-Type": "application/json"});
+        res.end(JSON.stringify({error: "Internal server error."}));
+        return;
+    }
+
+    if (rotated.meta.changes === 0) {
+        res.writeHead(404, {"Content-Type": "application/json"});
+        res.end(JSON.stringify({error: "Gateway does not exist."}));
+        return;
+    }
+
+    const client = new Client({connectionString: env.HYPERDRIVE.connectionString}); // keep TiDB hash in sync, but dont fail rotation if TiDB is down
+    try {
+        await client.connect();
+        await client.query("UPDATE gateways SET hash = $1 WHERE id = $2", [tokenHash, gatewayId]);
+    } catch (e) {
+        console.error("Gateways: TiDB rotate failed:", e);
+    } finally {
+        try {
+            await client.end();
+        } catch (e) {
+            console.error("Gateways: TiDB connection closing failed:", e);
+        }
+    }
+
+    res.writeHead(200, {"Content-Type": "application/json"});
+    res.end(JSON.stringify({status:"ok",gateway_id:gatewayId,token: token,expires_at: expiresAt}));
 }
 
 
@@ -309,7 +496,7 @@ export async function loginValidation(env,input) {
         throw new Error("401");
     }
 
-    if (tokenType === "UserSessions" && new Date(result.expires_at) < new Date()) {
+    if (result.expires_at && new Date(result.expires_at) < new Date()) {
         await env.smart_system_identity
         .prepare(`UPDATE ${tokenType} SET is_revoked = 1 WHERE token_hash = ?;`) //same here
         .bind(tokenHash)
@@ -380,15 +567,29 @@ export async function authRegister(req,res,env) {
         return;
     }
 
-    if (data.username.length === 0 || data.password.length === 0) {
+    const username = data.username.normalize("NFKC");
+
+    if (!USERNAME_FORMAT.test(username) || RESERVED_USERNAMES.has(username.toLowerCase())) {
         res.writeHead(400, {"Content-Type": "application/json"});
-        res.end(JSON.stringify({error: "Username and password cannot be empty."}));
+        res.end(JSON.stringify({error: "Invalid username."}));
         return;
     }
 
-    if (data.username.length > 255 || data.password.length > 255) {
+    if (data.password.length < MIN_PASSWORD_LENGTH) {
         res.writeHead(400, {"Content-Type": "application/json"});
-        res.end(JSON.stringify({error: "Username and password must not exceed 255 characters."}));
+        res.end(JSON.stringify({error: `Password must be at least ${MIN_PASSWORD_LENGTH} characters.`}));
+        return;
+    }
+
+    if (data.password.length > 255) {
+        res.writeHead(400, {"Content-Type": "application/json"});
+        res.end(JSON.stringify({error: "Password must not exceed 255 characters."}));
+        return;
+    }
+
+    if (COMMON_PASSWORDS.has(data.password.toLowerCase())) {
+        res.writeHead(400, {"Content-Type": "application/json"});
+        res.end(JSON.stringify({error: "Password is too common."}));
         return;
     }
 
@@ -423,8 +624,8 @@ export async function authRegister(req,res,env) {
     let existingUser;
     try {
         existingUser = await env.smart_system_identity
-            .prepare("SELECT ID FROM Users WHERE username = ? LIMIT 1;")
-            .bind(data.username)
+            .prepare("SELECT ID FROM Users WHERE username = ? COLLATE NOCASE LIMIT 1;")
+            .bind(username)
             .first();
     } catch (e) {
         console.error("Register: D1 username lookup failed:", e);
@@ -457,14 +658,14 @@ export async function authRegister(req,res,env) {
         registration = await env.smart_system_identity.batch([
             env.smart_system_identity
                 .prepare("INSERT INTO Users (ID, username, password_hash) SELECT ?, ?, ? WHERE EXISTS (SELECT 1 FROM ActivationCodes WHERE ID = ? AND code COLLATE NOCASE = ? AND used_at IS NULL AND is_active = 1);")
-                .bind(userId, data.username, passwordHash, activationCodeRow.ID, activationCode),
+                .bind(userId, username, passwordHash, activationCodeRow.ID, activationCode),
             env.smart_system_identity
                 .prepare("UPDATE ActivationCodes SET used_at = CURRENT_TIMESTAMP, is_active = 0 WHERE ID = ? AND code COLLATE NOCASE = ? AND used_at IS NULL AND is_active = 1;")
                 .bind(activationCodeRow.ID, activationCode)
         ]);
     } catch (e) {
         const errorMessage = e instanceof Error ? e.message : String(e);
-        if (/UNIQUE constraint failed:\s*Users\.username/i.test(errorMessage) || /users_username_unique/i.test(errorMessage)) {
+        if (/UNIQUE constraint failed/i.test(errorMessage)) { // includes the case-insensitive username index
             res.writeHead(409, {"Content-Type": "application/json"});
             res.end(JSON.stringify({error: "Username already exists."}));
             return;
@@ -493,10 +694,7 @@ export async function authRegister(req,res,env) {
     }
 
     res.writeHead(200, {"Content-Type": "application/json"});
-    res.end(JSON.stringify({
-        status: "ok",
-        user_id: userId
-    }));
+    res.end(JSON.stringify({status: "ok", user_id: userId}));
 }
 
 

@@ -3,7 +3,7 @@ import { env } from "cloudflare:workers";
 import { httpServerHandler } from "cloudflare:node";
 import { data_to_sql } from "./communication/recieve.js";
 import { sql_to_data } from "./communication/send.js";
-import { authLoginApp, authLoginHub, authRegister } from "./local/auth.ts";
+import { authLoginApp, authLoginHub, authRegister, authGatewayList, authGatewayRevoke, authGatewayRotate, loginValidation } from "./local/auth.ts";
 import { hyperdriveConnectionTest } from "./communication/health.ts"
 
 const server = http.createServer(async (req, res) => {
@@ -11,16 +11,50 @@ const server = http.createServer(async (req, res) => {
         const url = new URL(req.url ?? "/", "https://mitm.local");
         const path = url.pathname;
 
-        if (path === "/health") { // later uitbreiden naar testen verbinding met sql function
-            if (req.method !== "GET") {
+        if (path === "/health/live") { // cheap liveness check, no db
+            if (req.method !== "GET" && req.method !== "HEAD") {
                 res.writeHead(405, { "Content-Type": "application/json" });
                 res.end(JSON.stringify({ status: "Wrong methode you dumb fuck XD" }));
                 return;
-            } else {
-                res.writeHead(200, { "Content-Type": "application/json" });
-                res.end(JSON.stringify({ status: "ok", hyperdrive: await hyperdriveConnectionTest(env) }));
+            }
+
+            res.writeHead(200, { "Content-Type": "application/json" });
+            res.end(JSON.stringify({ status: "ok" }));
+            return;
+        }
+
+        if (path === "/health") { // db check is auth only now, and cached for 15s
+            if (req.method !== "GET" && req.method !== "HEAD") {
+                res.writeHead(405, { "Content-Type": "application/json" });
+                res.end(JSON.stringify({ status: "Wrong methode you dumb fuck XD" }));
                 return;
             }
+
+            const authHeader = req.headers.authorization;
+
+            if (!authHeader || !authHeader.startsWith("Bearer ")) {
+                res.writeHead(401, {"Content-Type": "application/json"});
+                res.end(JSON.stringify({auth: "Missing or invalid Authorization header."}));
+                return;
+            }
+
+            const loginData = await loginValidation(env, authHeader.slice(7));
+
+            if (loginData.auth === "blocked") {
+                res.writeHead(401, {"Content-Type": "application/json"});
+                res.end(JSON.stringify({auth: "Invalid bearer token."}));
+                return;
+            }
+
+            if (loginData.auth === "Internal server error") {
+                res.writeHead(500, {"Content-Type": "application/json"});
+                res.end(JSON.stringify({error: "Internal server error."}));
+                return;
+            }
+
+            res.writeHead(200, { "Content-Type": "application/json" });
+            res.end(JSON.stringify({ status: "ok", hyperdrive: await hyperdriveConnectionTest(env) }));
+            return;
         }
 
         if (path === "/auth/login/user") {
@@ -50,6 +84,33 @@ const server = http.createServer(async (req, res) => {
                 return;
             } else {
                 await authRegister(req,res,env);
+                return;
+            };
+        } else if (path === "/auth/gateway/list") {
+            if (req.method !== "POST") {
+                res.writeHead(405, { "Content-Type": "application/json" });
+                res.end(JSON.stringify({ status: "Wrong methode you dumb fuck XD" }));
+                return;
+            } else {
+                await authGatewayList(req,res,env);
+                return;
+            };
+        } else if (path === "/auth/gateway/revoke") {
+            if (req.method !== "POST") {
+                res.writeHead(405, { "Content-Type": "application/json" });
+                res.end(JSON.stringify({ status: "Wrong methode you dumb fuck XD" }));
+                return;
+            } else {
+                await authGatewayRevoke(req,res,env);
+                return;
+            };
+        } else if (path === "/auth/gateway/rotate") {
+            if (req.method !== "POST") {
+                res.writeHead(405, { "Content-Type": "application/json" });
+                res.end(JSON.stringify({ status: "Wrong methode you dumb fuck XD" }));
+                return;
+            } else {
+                await authGatewayRotate(req,res,env);
                 return;
             };
         } else if (path === "/auth") {
@@ -117,9 +178,13 @@ const RATE_LIMITS = new Map([
     ["/auth/login/user", { ip: "AUTH_LIMIT" }],
     ["/auth/login/hub", { ip: "AUTH_LIMIT" }],
     ["/auth/register", { ip: "AUTH_LIMIT" }],
+    ["/auth/gateway/list", { ip: "AUTH_LIMIT" }],
+    ["/auth/gateway/revoke", { ip: "AUTH_LIMIT" }],
+    ["/auth/gateway/rotate", { ip: "AUTH_LIMIT" }],
     ["/api/sensor-data", { ip: "API_LIMIT", token: "API_LIMIT" }],
     ["/api/get-data", { ip: "API_LIMIT", token: "API_LIMIT" }],
-    ["/health", { ip: "API_LIMIT" }]
+    ["/health", { ip: "API_LIMIT", token: "API_LIMIT" }],
+    ["/health/live", { ip: "API_LIMIT" }]
 ]);
 
 async function tokenKey(request) {
@@ -188,5 +253,22 @@ export default {
         }
 
         return nodeHandler.fetch(request, env, ctx);
+    },
+
+    async scheduled(controller, env, ctx) { // purge expired sessions and gateway tokens every night
+        const now = new Date().toISOString();
+
+        try {
+            await env.smart_system_identity.batch([
+                env.smart_system_identity
+                    .prepare("DELETE FROM UserSessions WHERE expires_at <= ? OR is_revoked = 1;")
+                    .bind(now),
+                env.smart_system_identity
+                    .prepare("DELETE FROM GatewayCredentials WHERE expires_at IS NOT NULL AND expires_at <= ?;")
+                    .bind(now)
+            ]);
+        } catch (e) {
+            console.error("Cron: cleanup failed:", e);
+        }
     }
 };

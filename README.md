@@ -18,10 +18,14 @@ D1 handles authentication, while TiDB stores application data.
 
 | Route | Method | Description |
 |---|---|---|
-| `/health` | GET | Checks D1 and TiDB connectivity |
+| `/health/live` | GET/HEAD | Cheap liveness check, no database |
+| `/health` | GET/HEAD | Checks D1 and TiDB connectivity (bearer token, cached 15 s) |
 | `/auth/register` | POST | Creates a user account |
 | `/auth/login/user` | POST | Logs in a user |
 | `/auth/login/hub` | POST | Registers a gateway |
+| `/auth/gateway/list` | POST | Lists the user's gateways |
+| `/auth/gateway/revoke` | POST | Revokes a gateway |
+| `/auth/gateway/rotate` | POST | Rotates a gateway token |
 | `/auth` | ANY | Returns available auth routes |
 | `/api/sensor-data` | POST | Receives measurements and alerts |
 | `/api/get-data` | POST | Reads measurements and alerts |
@@ -53,6 +57,8 @@ Registration requires an unused, active activation code. Send a POST request to 
 
 Returns the new `user_id`. The activation code is consumed in the same D1 transaction that creates the user, so it cannot be reused. Invalid, disabled or already used codes are rejected with `400`.
 
+Usernames are NFKC-normalised and must match `^[a-zA-Z0-9_.-]{3,32}$`; reserved names such as `admin`, `root` and `system` are rejected. Passwords need at least 10 characters and are checked against a small common-password list.
+
 ### User login
 
 Send a POST request to `/auth/login/user`:
@@ -82,6 +88,14 @@ Authorization: Bearer 5bus_u_...
 ```
 
 The server creates a gateway in D1 and TiDB and returns its `gateway_id` and hub token. Each user can have at most **3 active gateways**; further attempts return `403`.
+
+Hub tokens expire after 30 days. A user token can manage them with:
+
+- `POST /auth/gateway/list` — list gateways.
+- `POST /auth/gateway/revoke` — revoke a gateway (`{"gateway_id": "..."}`).
+- `POST /auth/gateway/rotate` — issue a new hub token for a gateway (`{"gateway_id": "..."}`).
+
+Expired gateway credentials are deleted by the nightly cron.
 
 ## Sending and Receiving Data
 
@@ -163,13 +177,20 @@ Stored in KV (`SETTINGS`). Only the value `true` enables a feature.
 
 ## Rate limiting
 
-The Worker uses the `AUTH_LIMIT` rate-limiting binding from `wrangler.jsonc` on the authentication endpoints:
+The Worker applies `AUTH_LIMIT` to auth routes and `API_LIMIT` to data and health routes:
 
 | Endpoint | Limit |
 |---|---|
 | `POST /auth/login/user` | 60 requests / 60 s |
 | `POST /auth/login/hub` | 60 requests / 60 s |
 | `POST /auth/register` | 60 requests / 60 s |
+| `POST /auth/gateway/list` | 60 requests / 60 s |
+| `POST /auth/gateway/revoke` | 60 requests / 60 s |
+| `POST /auth/gateway/rotate` | 60 requests / 60 s |
+| `POST /api/sensor-data` | 120 requests / 60 s |
+| `POST /api/get-data` | 120 requests / 60 s |
+| `GET /health` | 120 requests / 60 s |
+| `GET /health/live` | 120 requests / 60 s |
 
 The key is `CF-Connecting-IP:pathname`, so each client IP gets its own allowance per endpoint. Requests over the limit return `429` with `Retry-After: 60`.
 
@@ -205,6 +226,35 @@ Activation codes live in the D1 `ActivationCodes` table:
 | `is_active` | INTEGER | `1` usable, `0` disabled |
 
 A code is valid while `used_at IS NULL` and `is_active = 1`. Registration requires a valid code and consumes it by setting `used_at` to the current UTC timestamp and `is_active = 0`; manually setting `is_active = 0` disables an unused code.
+
+## Migrations
+
+Apply the D1 migrations with Wrangler:
+
+```bash
+npx wrangler d1 migrations apply smart-system-identity --remote
+```
+
+TiDB migrations live in `migrations/tidb/` and are applied manually.
+
+### Scheduled cleanup
+
+`wrangler.jsonc` registers a daily cron trigger at `04:00 UTC`:
+
+```jsonc
+"triggers": {
+    "crons": ["0 4 * * *"]
+}
+```
+
+Cloudflare calls the Worker's `scheduled` handler in `worker.js`. It runs two D1 deletes in one atomic `batch`:
+
+```sql
+DELETE FROM UserSessions WHERE expires_at <= ? OR is_revoked = 1;
+DELETE FROM GatewayCredentials WHERE expires_at IS NOT NULL AND expires_at <= ?;
+```
+
+`?` is the current UTC ISO timestamp. Expired or revoked sessions are deleted; gateway credentials are deleted once their 30-day `expires_at` has passed. Revoked gateways that have not expired stay in D1 until their expiry. If the batch fails, the error is logged as `Cron: cleanup failed` and the next nightly run tries again.
 
 ## Security
 

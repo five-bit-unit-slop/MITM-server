@@ -46,11 +46,15 @@
 			"id": "a301b8900e54401fa733e4a4ecf743b6"
 		}
 	],
+	"triggers": {
+		"crons": ["0 4 * * *"]
+	},
 	"d1_databases": [
 		{
 			"binding": "smart_system_identity",
 			"database_name": "smart-system-identity",
-			"database_id": "5e9f583d-0ed3-457e-8847-9fec64026a79"
+			"database_id": "5e9f583d-0ed3-457e-8847-9fec64026a79",
+			"migrations_dir": "migrations/d1"
 		}
 	],
 	"kv_namespaces": [
