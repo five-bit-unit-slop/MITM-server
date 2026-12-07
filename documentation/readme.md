@@ -2,6 +2,8 @@
 
 This folder is only for VULN assessments.
 
+**Last updated:** 2026-12-07. Remediation of the findings is tracked in [`SECURITY_CHECKLIST.md`](./SECURITY_CHECKLIST.md). Most High and Medium items from both assessments are fixed: rate limiting, 64 KB body limits, activation codes, username/password policy, session and gateway caps, gateway expiry/revocation/rotation, transactional writes, composite deduplication and authenticated `/health`. Open items are mainly hygiene and device-side work: security headers, structured logging, device-scoped credentials, Pico W TLS and least-privilege database access.
+
 ## Honorable mention
 
 ALL assessment have been done by AI

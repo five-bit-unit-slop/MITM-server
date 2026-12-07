@@ -1,3 +1,4 @@
+
 {
 	"$schema": "node_modules/wrangler/config-schema.json",
 	"name": "mitm-server",
@@ -43,7 +44,8 @@
 	"hyperdrive": [
 		{
 			"binding": "HYPERDRIVE",
-			"id": "a301b8900e54401fa733e4a4ecf743b6"
+			"id": "a301b8900e54401fa733e4a4ecf743b6",
+			"remote": true
 		}
 	],
 	"triggers": {
@@ -54,13 +56,15 @@
 			"binding": "smart_system_identity",
 			"database_name": "smart-system-identity",
 			"database_id": "5e9f583d-0ed3-457e-8847-9fec64026a79",
-			"migrations_dir": "migrations/d1"
+			"migrations_dir": "migrations/d1",
+			"remote": true
 		}
 	],
 	"kv_namespaces": [
 		{
 			"binding": "SETTINGS",
-			"id": "e69d3a9408d544b8a06069097a947773"
+			"id": "e69d3a9408d544b8a06069097a947773",
+			"remote": true
 		}
 	]
 }

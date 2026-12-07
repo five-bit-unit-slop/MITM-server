@@ -1,6 +1,8 @@
 # MITM Server
 
 > Readme AI assisted, code is *NOT* AI coded.
+>
+> **Last verified against the code:** 2026-12-07, commit `e9f460d`.
 
 Cloudflare Worker that sits between the Pico W, the DMZ gateway and the Tkinter app. It handles accounts, sessions, gateway credentials, rate limiting and the storage of sensor measurements and alerts.
 
@@ -63,7 +65,7 @@ Declared in `wrangler.jsonc`:
 | `smart_system_identity` | D1 | Auth database, `smart-system-identity` |
 | `SETTINGS` | KV | Feature flags |
 | `AUTH_LIMIT` | Rate limit | 60 requests per 60 s |
-| `API_LIMIT` | Rate limit | 120 requests per 60 s |
+| `API_LIMIT` | Rate limit | 30 requests per 60 s |
 
 Secrets, set with `npx wrangler secret put <NAME>`:
 
@@ -78,7 +80,7 @@ For local development put the same values in `.dev.vars` and add that file to `.
 | Route | Method | Auth | Description |
 |---|---|---|---|
 | `/health/live` | GET, HEAD | none | Liveness check, no database access |
-| `/health` | GET, HEAD | user or hub token | D1 and TiDB check, result cached 15 s |
+| `/health` | GET, HEAD | user or hub token | D1 and TiDB check, result cached 15 s. HTTP stays 200 with `hyperdrive: 500` when the database check fails. |
 | `/auth/register` | POST | none, needs an activation code | Creates a user |
 | `/auth/login/user` | POST | none | Returns a user token |
 | `/auth/login/hub` | POST | user token | Creates a gateway, returns a hub token |
@@ -480,7 +482,7 @@ Two bindings, configured in `wrangler.jsonc`. The Worker checks them before the 
 | `/health` | `API_LIMIT` | `API_LIMIT` |
 | `/health/live` | `API_LIMIT` | none |
 
-- `AUTH_LIMIT` is 60 requests per 60 seconds, `API_LIMIT` is 120 per 60 seconds.
+- `AUTH_LIMIT` is 60 requests per 60 seconds, `API_LIMIT` is 30 per 60 seconds.
 - Keys are `ip:<CF-Connecting-IP>:<path>` and `token:<sha256 of token>:<path>`, so each client and each token gets its own budget per endpoint.
 - A request is rejected if any of its checks fails. Over the limit returns 429 with `Retry-After: 60`.
 - Counters are per Cloudflare location and eventually consistent, so this is a mitigation, not a hard global quota.
@@ -497,22 +499,13 @@ Minimum work for a new device:
 2. `sensors` rows with `name`, `unit`, `sensor_type`, `device_id` and `is_active = TRUE`. The `unit` you store must match the unit the firmware sends, or ingest returns 422.
 3. A `GatewayCredentials` row in D1 for the owner, and the matching `gateways` row in TiDB. Both come from `/auth/login/hub`, or from SQL if you insert them by hand. `gateways.hash` has to equal `GatewayCredentials.token_hash`.
 
-Helper scripts in the repo root:
-
-| File | Runs on | Purpose |
-|---|---|---|
-| `seed-tidb.sql` | TiDB, through pgAdmin or psql | Sample measurements and alerts for device `pico-001`. Assumes gateways, devices and sensors already exist. Uses `gen_random_uuid()` so nothing is hardcoded. Re-running it inserts duplicates, because each run generates new `request_id` values. |
-| `seed-d1.sql` | D1, through wrangler | One `GatewayCredentials` hub row for an existing user. Contains placeholders for `gateway_id` and `token_hash`, so fill them in before running. |
-
-```bash
-npx wrangler d1 execute smart-system-identity --remote --file seed-d1.sql
-```
-
-If a seed query fails with `more than one row returned by a subquery`, there are duplicate device or sensor names. The scripts already guard the device and sensor lookups with `LIMIT 1` and `ROW_NUMBER()`, so the usual cause is a second `pico-001` row in `devices`.
+The repo does not include seed scripts. Insert sample rows with SQL through pgAdmin or `psql`; the queries must use `gen_random_uuid()` for IDs and a real UUID for `request_id`. If a seed query fails with `more than one row returned by a subquery`, there are duplicate device or sensor names. Guard lookups with `LIMIT 1` and check for a second `pico-001` row in `devices`.
 
 ## Database schema
 
-There are no migration files in the repo. The D1 migrations were applied and then removed in commit `cee08f5`, so `wrangler d1 migrations apply` has nothing to run until new files land in `migrations/d1/`. TiDB tables were created by hand. The columns below are the ones the code reads and writes.
+There are no migration files in the repo. The D1 migrations were applied and then removed in commit `cee08f5`, so `wrangler d1 migrations apply` has nothing to run until new files land in `migrations/d1/` (the directory is currently absent). TiDB tables were created by hand. The columns below are the ones the code reads and writes.
+
+The canonical baseline DDL lives in the separate `Smart-System` docs repository (`docs/Backend/DBs/Redesign/query.sql` and `docs/Backend/DBs/D1/`). The deployed TiDB schema includes the security migration from 2026-12-04: `UNIQUE(request_id, sensor_id)` on `measurements` and a `received_at` column on `alerts`. The deployed D1 schema includes `ActivationCodes` plus `expires_at` and `is_revoked` on `GatewayCredentials`.
 
 ### D1, `smart-system-identity`
 
@@ -607,8 +600,6 @@ communication/health.ts   Hyperdrive and D1 check with a 15 s cache
 public/                   Static landing page
 documentation/            Vulnerability assessments and the security checklist
 AUDIT_FINDINGS.md         Findings from the white box assessment
-seed-tidb.sql             Sample measurements and alerts
-seed-d1.sql               Sample hub credential
 ```
 
 A desktop client for these endpoints, including a `read-all` command, lives in the separate ShowCase repo.
