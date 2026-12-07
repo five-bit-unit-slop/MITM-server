@@ -18,7 +18,7 @@
 		{
 			"name": "API_LIMIT",
 			"namespace_id": "313",
-			"simple": { "limit": 120, "period": 60 }
+			"simple": { "limit": 30, "period": 60 }
 		}
 	],
 	"observability": {
