@@ -1,5 +1,7 @@
 # MITM Server
 
+> Readme AI assisted, code is *NOT* AI coded.
+
 Cloudflare Worker that sits between the Pico W, the DMZ gateway and the Tkinter app. It handles accounts, sessions, gateway credentials, rate limiting and the storage of sensor measurements and alerts.
 
 ## Contents
