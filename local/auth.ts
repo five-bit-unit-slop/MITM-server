@@ -1,39 +1,81 @@
+import type { IncomingMessage, ServerResponse } from "node:http";
 import { readBody } from "../local/readBody";
 import { passhasher, passverify, sha256hasher } from "../local/hasher.js";
 import { Client } from "pg";
+
+type Env = any;
+type Req = IncomingMessage;
+type Res = ServerResponse;
 
 const MAX_GATEWAYS_PER_USER = 3;
 const GATEWAY_LIFETIME_DAYS = 30; // rotate after 30 days, purge cron cleans the rest
 const MAX_SESSIONS_PER_USER = 5; // oldest sessions get revoked
 const MIN_PASSWORD_LENGTH = 10;
+const MAX_USERNAME_LENGTH = 32;
 const ACTIVATION_CODE_FORMAT = /^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{4}-[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{4}-[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{4}$/; //reggex for activation code
 const USERNAME_FORMAT = /^[a-zA-Z0-9_.-]{3,32}$/; // no spaces or weird shit
+const UUID_FORMAT = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const RESERVED_USERNAMES = new Set(["admin", "administrator", "root", "sysadmin", "system", "support", "help", "moderator", "mod", "owner", "staff", "security", "info", "contact", "webmaster", "postmaster", "hostmaster", "test", "guest", "user", "api", "www", "mail", "null", "undefined"]); // admin and other hot names
-const COMMON_PASSWORDS = new Set(["password", "password1", "password123", "12345678", "123456789", "1234567890", "qwerty123", "qwertyuiop", "letmein", "welcome", "admin123", "iloveyou", "monkey", "dragon", "football", "baseball", "abc123", "111111", "000000", "changeme"]); // top 20 shit passwords
+const COMMON_PASSWORDS = new Set(["password12", "password123", "password1234", "passwordpassword", "1234567890", "qwerty1234", "qwertyuiop", "letmein123", "welcome123", "admin12345", "iloveyou123", "monkey12345", "dragon12345", "football123", "baseball123", "abc1234567", "1111111111", "0000000000", "changeme123"]); // common passwords, all long enough to reach this check
+const PG_CLIENT_OPTIONS = {
+    connectionTimeoutMillis: 5000,
+    query_timeout: 5000
+};
 
-export async function authLoginApp(req,res,env) {
+export function bearerToken(req: Req): string | null {
+    const authHeader = req.headers.authorization;
+
+    if (typeof authHeader !== "string") {
+        return null;
+    }
+
+    const match = /^Bearer\s+(\S+)$/i.exec(authHeader.trim());
+
+    return match ? match[1] : null;
+}
+
+function isScryptBusy(error: unknown) {
+    return error instanceof Error && (error as { code?: string }).code === "SCRYPT_BUSY";
+}
+
+function sendJson(res: Res, status: number, body: unknown, extraHeaders: Record<string, string> = {}) {
+    if (res.headersSent) {
+        res.end();
+        return;
+    }
+
+    if (status === 401) {
+        extraHeaders["WWW-Authenticate"] = "Bearer";
+    }
+
+    res.writeHead(status, {
+        "Content-Type": "application/json",
+        "Cache-Control": "no-store",
+        ...extraHeaders
+    });
+    res.end(JSON.stringify(body));
+}
+
+export async function authLoginApp(req: Req, res: Res, env: Env) {
     let allowLogin;
 
     try {
         allowLogin = await env.SETTINGS.get("allow_login");
     } catch (error) {
         console.error("Login: Settings lookup failed:", error);
-        res.writeHead(500, {"Content-Type": "application/json"});
-        res.end(JSON.stringify({error: "Internal server error."}));
+        sendJson(res, 500, {error: "Internal server error."});
         return;
     }
 
     if (allowLogin !== "true") {
-        res.writeHead(401, {"Content-Type": "application/json"});
-        res.end(JSON.stringify({auth:"Login is disabled at this moment."}));
+        sendJson(res, 401, {auth:"Login is disabled at this moment."});
         return;
     }
 
-    // Cloudflare secret used for the dummy hash timing fix, so fuck you who tries to get ahold of this password :D
-    if (typeof env.DUMMY_PASSWORD_HASH !== "string" || env.DUMMY_PASSWORD_HASH.length === 0) {
-        console.error("Login: DUMMY_PASSWORD_HASH is not configured.");
-        res.writeHead(500, {"Content-Type": "application/json"});
-        res.end(JSON.stringify({error: "Internal server error."}));
+    // Cloudflare secret used for the dummy hash timing fix.
+    if (typeof env.DUMMY_PASSWORD_HASH !== "string" || env.DUMMY_PASSWORD_HASH.length === 0 || !env.DUMMY_PASSWORD_HASH.includes(":")) {
+        console.error("Login: DUMMY_PASSWORD_HASH is not configured correctly.");
+        sendJson(res, 500, {error: "Internal server error."});
         return;
     }
 
@@ -44,36 +86,54 @@ export async function authLoginApp(req,res,env) {
         data = JSON.parse(body);
     } catch (error) {
         if ((error as { code?: string }).code === "BODY_TOO_LARGE") {
-            res.writeHead(413, {"Content-Type": "application/json"});
-            res.end(JSON.stringify({error: "Request body too large."}));
+            sendJson(res, 413, {error: "Request body too large."});
             return;
         }
 
         console.error("Login: Request body parsing failed:", error);
-        res.writeHead(400, {"Content-Type": "application/json"});
-        res.end(JSON.stringify({auth: "Malformed request body."}));
+        sendJson(res, 400, {auth: "Malformed request body."});
         return;
     }
 
     if (data === null || typeof data !== "object" || Array.isArray(data)) {
-        res.writeHead(400, {"Content-Type": "application/json"});
-        res.end(JSON.stringify({error: "Request body must be a JSON object."}));
+        sendJson(res, 400, {error: "Request body must be a JSON object."});
         return;
     }
 
     if (typeof data.username !== "string" || typeof data.password !== "string") {
-        res.writeHead(400, {"Content-Type": "application/json"});
-        res.end(JSON.stringify({error: "Username and password must be strings."}));
+        sendJson(res, 400, {error: "Username and password must be strings."});
         return;
     }
 
     if (data.username.length > 255 || data.password.length > 255) {
-        res.writeHead(400, {"Content-Type": "application/json"});
-        res.end(JSON.stringify({error: "Username and password must not exceed 255 characters."}));
+        sendJson(res, 400, {error: "Username and password must not exceed 255 characters."});
         return;
     }
 
     const username = data.username.normalize("NFKC");
+
+    if (username.length > 255) {
+        sendJson(res, 400, {error: "Username and password must not exceed 255 characters."});
+        return;
+    }
+
+    // Per-username budget on top of the per-IP one. This stops one account from
+    // being hammered from a large IPv6 prefix or a botnet.
+    try {
+        const limiter = env.AUTH_LIMIT;
+
+        if (limiter) {
+            const usernameKey = await sha256hasher(username.toLowerCase());
+            const { success } = await limiter.limit({ key: `username:${usernameKey}:/auth/login/user` });
+
+            if (!success) {
+                sendJson(res, 429, {error: "Too many requests. Try again later."}, {"Retry-After": "60"});
+                return;
+            }
+        }
+    } catch (error) {
+        console.error("Login: Username rate limit failed:", error);
+    }
 
     let result_select_username;
     try {
@@ -83,8 +143,7 @@ export async function authLoginApp(req,res,env) {
             .run();
     } catch (error) {
         console.error("Login: D1 username lookup failed:", error);
-        res.writeHead(500, {"Content-type": "application/json"});
-        res.end(JSON.stringify({error:"Internal server error."}));
+        sendJson(res, 500, {error:"Internal server error."});
         return;
     }
 
@@ -99,15 +158,18 @@ export async function authLoginApp(req,res,env) {
             userIsActive ? user.password_hash : env.DUMMY_PASSWORD_HASH
         );
     } catch (error) {
+        if (isScryptBusy(error)) {
+            sendJson(res, 503, {error: "Server is busy. Try again shortly."}, {"Retry-After": "1"});
+            return;
+        }
+
         console.error("Login: Password verification failed:", error);
-        res.writeHead(500, {"Content-Type": "application/json"});
-        res.end(JSON.stringify({error: "Internal server error."}));
+        sendJson(res, 500, {error: "Internal server error."});
         return;
     }
 
     if (!userIsActive || !pass_correct) {
-        res.writeHead(401, {"Content-Type": "application/json"});
-        res.end(JSON.stringify({error: "Credentials invalid."}));
+        sendJson(res, 401, {error: "Credentials invalid."});
         return;
     }
 
@@ -125,74 +187,33 @@ export async function authLoginApp(req,res,env) {
                 .bind(user.ID, user.ID, MAX_SESSIONS_PER_USER)
         ]);
 
-        res.writeHead(200, {"Content-Type": "application/json"});
-        res.end(JSON.stringify({status: "ok", token: token, expires_at: expiresAt}));
+        sendJson(res, 200, {status: "ok", token: token, expires_at: expiresAt});
     } catch (error) {
         console.error("Login: Session creation failed:", error);
-        res.writeHead(500, {"Content-Type": "application/json"});
-        res.end(JSON.stringify({error: "Internal server error."}));
+        sendJson(res, 500, {error: "Internal server error."});
     }
 };
 
 
-export async function authLoginHub(req,res,env) {
+export async function authLoginHub(req: Req, res: Res, env: Env) {
     let allowLogin;
 
     try {
         allowLogin = await env.SETTINGS.get("allow_login");
     } catch (e) {
         console.error("Login: Settings lookup failed:", e);
-        res.writeHead(500, {"Content-Type": "application/json"});
-        res.end(JSON.stringify({error: "Internal server error."}));
+        sendJson(res, 500, {error: "Internal server error."});
         return;
     }
 
     if (allowLogin !== "true") {
-        res.writeHead(401, {"Content-Type": "application/json"});
-        res.end(JSON.stringify({auth: "Login is disabled at this moment."}));
+        sendJson(res, 401, {auth: "Login is disabled at this moment."});
         return;
     }
 
-    // Validate bearer token
-    const authHeader = req.headers.authorization;
-
-    if (!authHeader || !authHeader.startsWith("Bearer ")) {
-        res.writeHead(401, {"Content-Type": "application/json"});
-        res.end(JSON.stringify({auth: "Missing or invalid Authorization header."}));
-        return;
-    }
-
-    const token = authHeader.slice(7);
-
-    if (!/^5bus_u_[0-9a-f]{64}$/.test(token)) {
-        res.writeHead(401, {"Content-Type": "application/json"});
-        res.end(JSON.stringify({auth: "Invalid bearer token."}));
-        return;
-    }
-
-    // Hash and validate user session
-    let tokenHash;
-    let user;
-
-    try {
-        tokenHash = await sha256hasher(token);
-
-        user = await env.smart_system_identity
-        .prepare("SELECT user_id FROM UserSessions WHERE token_hash = ? AND expires_at > ? AND is_revoked = 0 LIMIT 1;")
-        .bind(tokenHash, new Date().toISOString())
-        .first();
-    } catch (e) {
-        console.error("Login: Session lookup failed:", e);
-        res.writeHead(500, {"Content-Type": "application/json"});
-        res.end(JSON.stringify({error: "Internal server error."}));
-        return;
-    }
-
-    if (!user) {
-        res.writeHead(401, {"Content-Type": "application/json"});
-        res.end(JSON.stringify({auth: "Invalid, expired or revoked user session."}));
-        return;
-    }
+    // authUser() validates the bearer format, session expiry and Users.is_active.
+    const user = await authUser(req, res, env);
+    if (!user) return;
 
     // Generate gateway credentials
     const gatewayId = crypto.randomUUID();
@@ -206,38 +227,37 @@ export async function authLoginHub(req,res,env) {
         hubTokenHash = await sha256hasher(token4Hub);
     } catch (e) {
         console.error("Login: Hub token hashing failed:", e);
-        res.writeHead(500, {"Content-Type": "application/json"});
-        res.end(JSON.stringify({error: "Internal server error."}));
+        sendJson(res, 500, {error: "Internal server error."});
         return;
     }
 
-    // count and insert in one query so concurrent requests cannot pass 3
+    // count and insert in one query so concurrent requests cannot pass 3.
+    // NULL expiry rows are legacy dead rows and do not consume quota.
     let gatewayInsert;
     try {
         gatewayInsert = await env.smart_system_identity
-            .prepare("INSERT INTO GatewayCredentials (gateway_id, owner_user_id, token_hash, is_active, is_revoked, expires_at) SELECT ?, ?, ?, 1, 0, ? WHERE (SELECT COUNT(*) FROM GatewayCredentials WHERE owner_user_id = ? AND is_active = 1 AND COALESCE(is_revoked, 0) = 0 AND (expires_at IS NULL OR expires_at > ?)) < ?;")
+            .prepare("INSERT INTO GatewayCredentials (gateway_id, owner_user_id, token_hash, is_active, is_revoked, expires_at) SELECT ?, ?, ?, 1, 0, ? WHERE (SELECT COUNT(*) FROM GatewayCredentials WHERE owner_user_id = ? AND is_active = 1 AND COALESCE(is_revoked, 0) = 0 AND expires_at IS NOT NULL AND expires_at > ?) < ?;")
             .bind(gatewayId, user.user_id, hubTokenHash, expiresAt, user.user_id, new Date().toISOString(), MAX_GATEWAYS_PER_USER)
             .run();
     } catch (e) {
         console.error("Login: Gateway registration failed:", e);
-        res.writeHead(500, {"Content-Type": "application/json"});
-        res.end(JSON.stringify({error: "Gateway registration failed."}));
+        sendJson(res, 500, {error: "Gateway registration failed."});
         return;
     }
 
     if (gatewayInsert.meta.changes === 0) {
-        res.writeHead(403, {"Content-Type": "application/json"});
-        res.end(JSON.stringify({error: `Hub limit reached (max ${MAX_GATEWAYS_PER_USER} active hubs per user).`}));
+        sendJson(res, 403, {error: `Hub limit reached (max ${MAX_GATEWAYS_PER_USER} active hubs per user).`});
         return;
     }
 
-    // Save matching gateway in TiDB
+    // Save matching gateway in PostgreSQL
     let client;
-    let tidbError = false;
+    let dbError = false;
 
     try {
         client = new Client({
-            connectionString: env.HYPERDRIVE.connectionString
+            connectionString: env.HYPERDRIVE.connectionString,
+            ...PG_CLIENT_OPTIONS
         });
 
         await client.connect();
@@ -248,21 +268,21 @@ export async function authLoginHub(req,res,env) {
         );
 
     } catch (e) {
-        console.error("Login: TiDB gateway registration failed:", e);
-        tidbError = true;
+        console.error("Login: PostgreSQL gateway registration failed:", e);
+        dbError = true;
 
     } finally {
         if (client) {
             try {
                 await client.end();
             } catch (e) {
-                console.error("Login: TiDB connection closing failed:", e);
+                console.error("Login: PostgreSQL connection closing failed:", e);
             }
         }
     }
 
-    // Remove D1 credentials if TiDB registration failed
-    if (tidbError) {
+    // Remove D1 credentials if PostgreSQL registration failed
+    if (dbError) {
         try {
             await env.smart_system_identity
             .prepare("DELETE FROM GatewayCredentials WHERE gateway_id = ? AND token_hash = ?;")
@@ -272,45 +292,37 @@ export async function authLoginHub(req,res,env) {
             console.error("Login: Gateway credential cleanup failed:", e);
         }
 
-        res.writeHead(500, {"Content-Type": "application/json"});
-        res.end(JSON.stringify({error: "Gateway registration failed."}));
+        sendJson(res, 500, {error: "Gateway registration failed."});
         return;
     }
 
     // Return original token to hub
-    res.writeHead(200, {"Content-Type": "application/json"});
-    res.end(JSON.stringify({status:"ok",gateway_id:gatewayId,token: token4Hub,expires_at: expiresAt}));
+    sendJson(res, 200, {status:"ok",gateway_id:gatewayId,token: token4Hub,expires_at: expiresAt});
 }
 
 
-async function authUser(req,res,env) {
-    const authHeader = req.headers.authorization;
+async function authUser(req: Req, res: Res, env: Env) {
+    const token = bearerToken(req);
 
-    if (!authHeader || !authHeader.startsWith("Bearer ")) {
-        res.writeHead(401, {"Content-Type": "application/json"});
-        res.end(JSON.stringify({auth: "Missing or invalid Authorization header."}));
+    if (!token) {
+        sendJson(res, 401, {auth: "Missing or invalid Authorization header."});
         return null;
     }
 
-    const token = authHeader.slice(7);
-
     if (!/^5bus_u_[0-9a-f]{64}$/.test(token)) {
-        res.writeHead(401, {"Content-Type": "application/json"});
-        res.end(JSON.stringify({auth: "Invalid bearer token."}));
+        sendJson(res, 401, {auth: "Invalid bearer token."});
         return null;
     }
 
     const loginData = await loginValidation(env, token);
 
     if (loginData.auth === "blocked") {
-        res.writeHead(401, {"Content-Type": "application/json"});
-        res.end(JSON.stringify({auth: "Invalid bearer token."}));
+        sendJson(res, 401, {auth: "Invalid bearer token."});
         return null;
     }
 
     if (loginData.auth === "Internal server error") {
-        res.writeHead(500, {"Content-Type": "application/json"});
-        res.end(JSON.stringify({error: "Internal server error."}));
+        sendJson(res, 500, {error: "Internal server error."});
         return null;
     }
 
@@ -318,26 +330,23 @@ async function authUser(req,res,env) {
 }
 
 
-async function readGatewayId(req,res) {
+async function readGatewayId(req: Req, res: Res) {
     let data;
     try {
         data = JSON.parse(await readBody(req));
     } catch (e) {
         if ((e as { code?: string }).code === "BODY_TOO_LARGE") {
-            res.writeHead(413, {"Content-Type": "application/json"});
-            res.end(JSON.stringify({error: "Request body too large."}));
+            sendJson(res, 413, {error: "Request body too large."});
             return null;
         }
 
         console.error("Gateway: Request body parsing failed:", e);
-        res.writeHead(400, {"Content-Type": "application/json"});
-        res.end(JSON.stringify({error: "Malformed request body."}));
+        sendJson(res, 400, {error: "Malformed request body."});
         return null;
     }
 
-    if (!data || typeof data !== "object" || Array.isArray(data) || typeof data.gateway_id !== "string" || data.gateway_id.length === 0) {
-        res.writeHead(400, {"Content-Type": "application/json"});
-        res.end(JSON.stringify({error: "Invalid gateway_id."}));
+    if (!data || typeof data !== "object" || Array.isArray(data) || typeof data.gateway_id !== "string" || !UUID_FORMAT.test(data.gateway_id)) {
+        sendJson(res, 400, {error: "Invalid gateway_id."});
         return null;
     }
 
@@ -345,7 +354,7 @@ async function readGatewayId(req,res) {
 }
 
 
-export async function authGatewayList(req,res,env) {
+export async function authGatewayList(req: Req, res: Res, env: Env) {
     const user = await authUser(req,res,env);
     if (!user) return;
 
@@ -357,17 +366,15 @@ export async function authGatewayList(req,res,env) {
             .all();
     } catch (e) {
         console.error("Gateways: List failed:", e);
-        res.writeHead(500, {"Content-Type": "application/json"});
-        res.end(JSON.stringify({error: "Internal server error."}));
+        sendJson(res, 500, {error: "Internal server error."});
         return;
     }
 
-    res.writeHead(200, {"Content-Type": "application/json"});
-    res.end(JSON.stringify({status:"ok",gateways: gateways.results}));
+    sendJson(res, 200, {status:"ok",gateways: gateways.results});
 }
 
 
-export async function authGatewayRevoke(req,res,env) {
+export async function authGatewayRevoke(req: Req, res: Res, env: Env) {
     const user = await authUser(req,res,env);
     if (!user) return;
 
@@ -382,37 +389,49 @@ export async function authGatewayRevoke(req,res,env) {
             .run();
     } catch (e) {
         console.error("Gateways: Revoke failed:", e);
-        res.writeHead(500, {"Content-Type": "application/json"});
-        res.end(JSON.stringify({error: "Internal server error."}));
+        sendJson(res, 500, {error: "Internal server error."});
         return;
     }
 
     if (revoked.meta.changes === 0) {
-        res.writeHead(404, {"Content-Type": "application/json"});
-        res.end(JSON.stringify({error: "Gateway does not exist."}));
+        sendJson(res, 404, {error: "Gateway does not exist."});
         return;
     }
 
-    const client = new Client({connectionString: env.HYPERDRIVE.connectionString}); // TiDB revoke is best effort, the D1 token is already dead
+    const client = new Client({connectionString: env.HYPERDRIVE.connectionString, ...PG_CLIENT_OPTIONS}); // PostgreSQL revoke is best effort, the D1 token is already dead
     try {
         await client.connect();
         await client.query("UPDATE gateways SET is_active = FALSE WHERE id = $1", [gatewayId]);
     } catch (e) {
-        console.error("Gateways: TiDB revoke failed:", e);
+        console.error("Gateways: PostgreSQL revoke failed:", e);
     } finally {
         try {
             await client.end();
         } catch (e) {
-            console.error("Gateways: TiDB connection closing failed:", e);
+            console.error("Gateways: PostgreSQL connection closing failed:", e);
         }
     }
 
-    res.writeHead(200, {"Content-Type": "application/json"});
-    res.end(JSON.stringify({status:"ok",gateway_id:gatewayId}));
+    sendJson(res, 200, {status:"ok",gateway_id:gatewayId});
 }
 
 
-export async function authGatewayRotate(req,res,env) {
+export async function authGatewayRotate(req: Req, res: Res, env: Env) {
+    let allowLogin;
+
+    try {
+        allowLogin = await env.SETTINGS.get("allow_login");
+    } catch (e) {
+        console.error("Gateways: Settings lookup failed:", e);
+        sendJson(res, 500, {error: "Internal server error."});
+        return;
+    }
+
+    if (allowLogin !== "true") {
+        sendJson(res, 401, {auth: "Gateway rotation is disabled at this moment."});
+        return;
+    }
+
     const user = await authUser(req,res,env);
     if (!user) return;
 
@@ -424,17 +443,17 @@ export async function authGatewayRotate(req,res,env) {
     const now = new Date().toISOString();
     const expiresAt = new Date(Date.now() + GATEWAY_LIFETIME_DAYS * 24 * 60 * 60 * 1000).toISOString();
 
-    // rotating an expired gateway must still respect the 3 active gateway cap
+    // rotating an expired gateway must still respect the 3 active gateway cap.
+    // A NULL expiry is a legacy dead row and must not consume quota.
     let rotated;
     try {
         rotated = await env.smart_system_identity
-            .prepare("UPDATE GatewayCredentials SET token_hash = ?, expires_at = ? WHERE gateway_id = ? AND owner_user_id = ? AND is_active = 1 AND is_revoked = 0 AND ((expires_at IS NOT NULL AND expires_at > ?) OR (SELECT COUNT(*) FROM GatewayCredentials WHERE owner_user_id = ? AND gateway_id <> ? AND is_active = 1 AND COALESCE(is_revoked, 0) = 0 AND (expires_at IS NULL OR expires_at > ?)) < ?);")
+            .prepare("UPDATE GatewayCredentials SET token_hash = ?, expires_at = ? WHERE gateway_id = ? AND owner_user_id = ? AND is_active = 1 AND COALESCE(is_revoked, 0) = 0 AND ((expires_at IS NOT NULL AND expires_at > ?) OR (SELECT COUNT(*) FROM GatewayCredentials WHERE owner_user_id = ? AND gateway_id <> ? AND is_active = 1 AND COALESCE(is_revoked, 0) = 0 AND expires_at IS NOT NULL AND expires_at > ?) < ?);")
             .bind(tokenHash, expiresAt, gatewayId, user.user_id, now, user.user_id, gatewayId, now, MAX_GATEWAYS_PER_USER)
             .run();
     } catch (e) {
         console.error("Gateways: Rotate failed:", e);
-        res.writeHead(500, {"Content-Type": "application/json"});
-        res.end(JSON.stringify({error: "Internal server error."}));
+        sendJson(res, 500, {error: "Internal server error."});
         return;
     }
 
@@ -442,118 +461,164 @@ export async function authGatewayRotate(req,res,env) {
         let existing;
         try {
             existing = await env.smart_system_identity
-                .prepare("SELECT gateway_id FROM GatewayCredentials WHERE gateway_id = ? AND owner_user_id = ? AND is_active = 1 AND is_revoked = 0;")
+                .prepare("SELECT gateway_id FROM GatewayCredentials WHERE gateway_id = ? AND owner_user_id = ? AND is_active = 1 AND COALESCE(is_revoked, 0) = 0;")
                 .bind(gatewayId, user.user_id)
                 .first();
         } catch (e) {
             console.error("Gateways: Rotate lookup failed:", e);
-            res.writeHead(500, {"Content-Type": "application/json"});
-            res.end(JSON.stringify({error: "Internal server error."}));
+            sendJson(res, 500, {error: "Internal server error."});
             return;
         }
 
         if (existing) {
-            res.writeHead(409, {"Content-Type": "application/json"});
-            res.end(JSON.stringify({error: `Hub limit reached (max ${MAX_GATEWAYS_PER_USER} active hubs per user).`}));
+            sendJson(res, 409, {error: `Hub limit reached (max ${MAX_GATEWAYS_PER_USER} active hubs per user).`});
         } else {
-            res.writeHead(404, {"Content-Type": "application/json"});
-            res.end(JSON.stringify({error: "Gateway does not exist."}));
+            sendJson(res, 404, {error: "Gateway does not exist."});
         }
         return;
     }
 
-    const client = new Client({connectionString: env.HYPERDRIVE.connectionString}); // keep TiDB hash in sync, but dont fail rotation if TiDB is down
+    const client = new Client({connectionString: env.HYPERDRIVE.connectionString, ...PG_CLIENT_OPTIONS}); // keep PostgreSQL hash in sync, but dont fail rotation if PostgreSQL is down
     try {
         await client.connect();
         await client.query("UPDATE gateways SET hash = $1 WHERE id = $2", [tokenHash, gatewayId]);
     } catch (e) {
-        console.error("Gateways: TiDB rotate failed:", e);
+        console.error("Gateways: PostgreSQL rotate failed:", e);
     } finally {
         try {
             await client.end();
         } catch (e) {
-            console.error("Gateways: TiDB connection closing failed:", e);
+            console.error("Gateways: PostgreSQL connection closing failed:", e);
         }
     }
 
-    res.writeHead(200, {"Content-Type": "application/json"});
-    res.end(JSON.stringify({status:"ok",gateway_id:gatewayId,token: token,expires_at: expiresAt}));
+    sendJson(res, 200, {status:"ok",gateway_id:gatewayId,token: token,expires_at: expiresAt});
 }
 
 
-export async function loginValidation(env,input) {
-    let tokenType;
-    let tokenHash;
+export async function authLogout(req: Req, res: Res, env: Env) {
+    const user = await authUser(req,res,env);
+    if (!user) return;
+
     try {
-    if (typeof(input) !== "string") {
-        throw new Error("401");
-    }
-
-    if (input.startsWith("5bus_u_")) {
-        tokenType = "UserSessions";
-        tokenHash = await sha256hasher(input);
-    } else if (input.startsWith("5bus_h_")) {
-        tokenType = "GatewayCredentials";
-        tokenHash = await sha256hasher(input);
-    } else {
-        throw new Error("401");
-    }
-
-    const result = await env.smart_system_identity // D1
-        .prepare(`SELECT * FROM ${tokenType} WHERE token_hash = ?;`) //no sql injection because the client cannot modify tokenType
-        .bind(tokenHash)
-        .first();
-
-    if (!result) {
-        throw new Error("401");
-    }
-
-    if (result.is_revoked === 1) {
-        throw new Error("401");
-    }
-
-    if (tokenType === "GatewayCredentials" && result.is_active !== 1) {
-        throw new Error("401");
-    }
-
-    if (!result.expires_at || new Date(result.expires_at) < new Date()) { // null expiry comes from the old worker, treat it as dead
         await env.smart_system_identity
-        .prepare(`UPDATE ${tokenType} SET is_revoked = 1 WHERE token_hash = ?;`) //same here
-        .bind(tokenHash)
-        .run();
-
-        throw new Error("401");
+            .prepare("UPDATE UserSessions SET is_revoked = 1 WHERE token_hash = ?;")
+            .bind(user.token_hash)
+            .run();
+    } catch (e) {
+        console.error("Logout: Session revoke failed:", e);
+        sendJson(res, 500, {error: "Internal server error."});
+        return;
     }
 
-    return result;
+    sendJson(res, 200, {status:"ok"});
+}
 
-    } catch (e: any) { //fuck that typescript error
-        console.log(e);
 
-        if (e.message === "401") {
-            return {auth: "blocked"};
+export async function authLogoutAll(req: Req, res: Res, env: Env) {
+    const user = await authUser(req,res,env);
+    if (!user) return;
+
+    try {
+        await env.smart_system_identity
+            .prepare("UPDATE UserSessions SET is_revoked = 1 WHERE user_id = ?;")
+            .bind(user.user_id)
+            .run();
+    } catch (e) {
+        console.error("Logout: All sessions revoke failed:", e);
+        sendJson(res, 500, {error: "Internal server error."});
+        return;
+    }
+
+    sendJson(res, 200, {status:"ok"});
+}
+
+
+export async function loginValidation(env: Env, input: unknown) {
+    let tokenHash;
+
+    try {
+        if (typeof input !== "string") {
+            throw new Error("401");
+        }
+
+        let tokenType: "user" | "hub";
+
+        if (/^5bus_u_[0-9a-f]{64}$/.test(input)) {
+            tokenType = "user";
+        } else if (/^5bus_h_[0-9a-f]{64}$/.test(input)) {
+            tokenType = "hub";
         } else {
+            throw new Error("401");
+        }
+
+        tokenHash = await sha256hasher(input);
+
+        let result;
+
+        if (tokenType === "user") {
+            // Joining Users makes account deactivation effective immediately for
+            // existing sessions instead of waiting for the one hour expiry.
+            result = await env.smart_system_identity
+                .prepare("SELECT s.* FROM UserSessions s INNER JOIN Users u ON u.ID = s.user_id WHERE s.token_hash = ? AND u.is_active = 1 LIMIT 1;")
+                .bind(tokenHash)
+                .first();
+        } else {
+            // A hub token is only valid while its owner is active and the gateway
+            // credential itself has not been explicitly revoked.
+            result = await env.smart_system_identity
+                .prepare("SELECT g.* FROM GatewayCredentials g INNER JOIN Users u ON u.ID = g.owner_user_id WHERE g.token_hash = ? AND u.is_active = 1 LIMIT 1;")
+                .bind(tokenHash)
+                .first();
+        }
+
+        if (!result) {
+            throw new Error("401");
+        }
+
+        if (result.is_revoked === 1) {
+            throw new Error("401");
+        }
+
+        if (tokenType === "hub" && result.is_active !== 1) {
+            throw new Error("401");
+        }
+
+        // Date.parse() returns NaN for garbage. NaN <= now is false, which used
+        // to make an unparseable expires_at fail open. Treat it as expired.
+        const expiresAtMs = typeof result.expires_at === "string" ? Date.parse(result.expires_at) : NaN;
+
+        if (!Number.isFinite(expiresAtMs) || expiresAtMs <= Date.now()) {
+            // Do not flip is_revoked here: an expired hub must still be rotatable.
+            throw new Error("401");
+        }
+
+        return result;
+
+    } catch (e: any) {
+        if (e?.message !== "401") {
+            console.error("Token validation failed:", e);
             return {auth: "Internal server error"};
         }
+
+        return {auth: "blocked"};
     }
 }
 
 
-export async function authRegister(req,res,env) {
+export async function authRegister(req: Req, res: Res, env: Env) {
     let allowRegistration;
 
     try {
         allowRegistration = await env.SETTINGS.get("allow_registration");
     } catch (e) {
         console.error("Register: Settings lookup failed:", e);
-        res.writeHead(500, {"Content-Type": "application/json"});
-        res.end(JSON.stringify({error: "Internal server error."}));
+        sendJson(res, 500, {error: "Internal server error."});
         return;
     }
 
     if (allowRegistration !== "true") {
-        res.writeHead(423, {"Content-Type": "application/json"});
-        res.end(JSON.stringify({auth:"Register is disabled at this moment."}));
+        sendJson(res, 423, {auth:"Register is disabled at this moment."});
         return;
     }
 
@@ -564,60 +629,68 @@ export async function authRegister(req,res,env) {
         data = JSON.parse(body);
     } catch (e) {
         if ((e as { code?: string }).code === "BODY_TOO_LARGE") {
-            res.writeHead(413, {"Content-Type": "application/json"});
-            res.end(JSON.stringify({error: "Request body too large."}));
+            sendJson(res, 413, {error: "Request body too large."});
             return;
         }
 
         console.error("Register: Request body parsing failed:", e);
-        res.writeHead(400, {"Content-Type": "application/json"});
-        res.end(JSON.stringify({auth: "Malformed request body."}));
+        sendJson(res, 400, {auth: "Malformed request body."});
         return;
     }
 
     if (data === null || typeof data !== "object" || Array.isArray(data)) {
-        res.writeHead(400, {"Content-Type": "application/json"});
-        res.end(JSON.stringify({error: "Request body must be a JSON object."}));
+        sendJson(res, 400, {error: "Request body must be a JSON object."});
         return;
     }
 
     if (typeof data.username !== "string" || typeof data.password !== "string" || typeof data.activation_code !== "string") {
-        res.writeHead(400, {"Content-Type": "application/json"});
-        res.end(JSON.stringify({error: "Username, password and activation code must be strings."}));
+        sendJson(res, 400, {error: "Username, password and activation code must be strings."});
+        return;
+    }
+
+    // Check the raw length before NFKC. Some compatibility characters expand
+    // dramatically and would otherwise turn a small body into a huge string.
+    if (data.username.length > MAX_USERNAME_LENGTH) {
+        sendJson(res, 400, {error: "Invalid username."});
         return;
     }
 
     const username = data.username.normalize("NFKC");
 
-    if (!USERNAME_FORMAT.test(username) || RESERVED_USERNAMES.has(username.toLowerCase())) {
-        res.writeHead(400, {"Content-Type": "application/json"});
-        res.end(JSON.stringify({error: "Invalid username."}));
+    if (username.length > MAX_USERNAME_LENGTH || !USERNAME_FORMAT.test(username) || RESERVED_USERNAMES.has(username.toLowerCase())) {
+        sendJson(res, 400, {error: "Invalid username."});
         return;
     }
 
     if (data.password.length < MIN_PASSWORD_LENGTH) {
-        res.writeHead(400, {"Content-Type": "application/json"});
-        res.end(JSON.stringify({error: `Password must be at least ${MIN_PASSWORD_LENGTH} characters.`}));
+        sendJson(res, 400, {error: `Password must be at least ${MIN_PASSWORD_LENGTH} characters.`});
         return;
     }
 
     if (data.password.length > 255) {
-        res.writeHead(400, {"Content-Type": "application/json"});
-        res.end(JSON.stringify({error: "Password must not exceed 255 characters."}));
+        sendJson(res, 400, {error: "Password must not exceed 255 characters."});
+        return;
+    }
+
+    if (data.password.trim().length === 0) {
+        sendJson(res, 400, {error: "Password must not be blank."});
+        return;
+    }
+
+    if (data.password.toLowerCase().includes(username.toLowerCase())) {
+        sendJson(res, 400, {error: "Password must not contain the username."});
         return;
     }
 
     if (COMMON_PASSWORDS.has(data.password.toLowerCase())) {
-        res.writeHead(400, {"Content-Type": "application/json"});
-        res.end(JSON.stringify({error: "Password is too common."}));
+        sendJson(res, 400, {error: "Password is too common."});
         return;
     }
 
     const activationCode = data.activation_code.trim().toUpperCase();
 
     if (data.activation_code.length > 255 || !ACTIVATION_CODE_FORMAT.test(activationCode)) {
-        res.writeHead(400, {"Content-Type": "application/json"});
-        res.end(JSON.stringify({error: "Invalid or already used activation code."}));
+        sendJson(res, 400, {error: "Invalid or already used activation code."});
         return;
     }
 
@@ -630,14 +703,12 @@ export async function authRegister(req,res,env) {
             .first();
     } catch (e) {
         console.error("Register: Activation code lookup failed:", e);
-        res.writeHead(500, {"Content-Type": "application/json"});
-        res.end(JSON.stringify({error: "Internal server error."}));
+        sendJson(res, 500, {error: "Internal server error."});
         return;
     }
 
     if (!activationCodeRow) {
-        res.writeHead(400, {"Content-Type": "application/json"});
-        res.end(JSON.stringify({error: "Invalid or already used activation code."}));
+        sendJson(res, 400, {error: "Invalid or already used activation code."});
         return;
     }
 
@@ -649,14 +720,12 @@ export async function authRegister(req,res,env) {
             .first();
     } catch (e) {
         console.error("Register: D1 username lookup failed:", e);
-        res.writeHead(500, {"Content-Type": "application/json"});
-        res.end(JSON.stringify({error: "Internal server error."}));
+        sendJson(res, 500, {error: "Internal server error."});
         return;
     }
 
     if (existingUser) {
-        res.writeHead(409, {"Content-Type": "application/json"});
-        res.end(JSON.stringify({error: "Username already exists."}));
+        sendJson(res, 409, {error: "Username already exists."});
         return;
     }
 
@@ -664,9 +733,13 @@ export async function authRegister(req,res,env) {
     try {
         passwordHash = await passhasher(data.password);
     } catch (e) {
+        if (isScryptBusy(e)) {
+            sendJson(res, 503, {error: "Server is busy. Try again shortly."}, {"Retry-After": "1"});
+            return;
+        }
+
         console.error("Register: Password hashing failed:", e);
-        res.writeHead(500, {"Content-Type": "application/json"});
-        res.end(JSON.stringify({error: "Internal server error."}));
+        sendJson(res, 500, {error: "Internal server error."});
         return;
     }
 
@@ -686,14 +759,12 @@ export async function authRegister(req,res,env) {
     } catch (e) {
         const errorMessage = e instanceof Error ? e.message : String(e);
         if (/UNIQUE constraint failed/i.test(errorMessage)) { // includes the case-insensitive username index
-            res.writeHead(409, {"Content-Type": "application/json"});
-            res.end(JSON.stringify({error: "Username already exists."}));
+            sendJson(res, 409, {error: "Username already exists."});
             return;
         }
 
         console.error("Register: User creation failed:", e);
-        res.writeHead(500, {"Content-Type": "application/json"});
-        res.end(JSON.stringify({error: "Internal server error."}));
+        sendJson(res, 500, {error: "Internal server error."});
         return;
     }
 
@@ -701,20 +772,17 @@ export async function authRegister(req,res,env) {
     const codeDisabled = registration?.[1]?.meta?.changes;
 
     if (userCreated === 0 && codeDisabled === 0) {
-        res.writeHead(400, {"Content-Type": "application/json"});
-        res.end(JSON.stringify({error: "Invalid or already used activation code."}));
+        sendJson(res, 400, {error: "Invalid or already used activation code."});
         return;
     }
 
     if (userCreated !== 1 || codeDisabled !== 1) {
         console.error("Register: D1 batch returned an unexpected result.");
-        res.writeHead(500, {"Content-Type": "application/json"});
-        res.end(JSON.stringify({error: "Internal server error."}));
+        sendJson(res, 500, {error: "Internal server error."});
         return;
     }
 
-    res.writeHead(200, {"Content-Type": "application/json"});
-    res.end(JSON.stringify({status: "ok", user_id: userId}));
+    sendJson(res, 200, {status: "ok", user_id: userId});
 }
 
 

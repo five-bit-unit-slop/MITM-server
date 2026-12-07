@@ -1,3 +1,2 @@
-# Fuck off :)
 User-agent: *
 Disallow: /

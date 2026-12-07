@@ -1,5 +1,8 @@
 {
     "type": "module",
+    "engines": {
+        "node": ">=22.12.0"
+    },
     "scripts": {
         "dev": "npx wrangler dev --port 8080",
         "deploy": "npx wrangler deploy",

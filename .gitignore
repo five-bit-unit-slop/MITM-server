@@ -1,5 +1,10 @@
 .env
+.env.*
+.dev.vars
+.dev.vars.*
 .wrangler
 .vscode
 node_modules/
 secret.md
+*.log
+coverage/

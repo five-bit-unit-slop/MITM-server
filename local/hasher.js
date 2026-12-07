@@ -1,5 +1,27 @@
 import { hashPassword, verifyPassword } from "@better-auth/utils/password";
 
+// scrypt uses ~32 MiB of scratchpad per call. A 128 MB isolate can only hold a
+// few concurrent runs, so cap them and let the caller return 503 instead of
+// letting four logins exhaust the isolate.
+const MAX_CONCURRENT_SCRYPT = 2;
+let activeScrypt = 0;
+
+async function withScryptSlot(run) {
+    if (activeScrypt >= MAX_CONCURRENT_SCRYPT) {
+        const error = new Error("Password hashing is busy.");
+        error.code = "SCRYPT_BUSY";
+        throw error;
+    }
+
+    activeScrypt++;
+
+    try {
+        return await run();
+    } finally {
+        activeScrypt--;
+    }
+}
+
 // https://stackoverflow.com/questions/59777670/how-can-i-hash-a-string-with-sha256
 // basically just the code of this above.
 export async function sha256hasher(input) {
@@ -13,9 +35,9 @@ export async function sha256hasher(input) {
 };
 
 export async function passhasher(input) { //trust the process i guess?
-    return await hashPassword(input); // so tl;dr the hasing gets done by better-auth/utils/password, https://github.com/better-auth/utils. encryption is scrypt.
+    return await withScryptSlot(() => hashPassword(input)); // so tl;dr the hasing gets done by better-auth/utils/password, https://github.com/better-auth/utils. encryption is scrypt.
 };
 
 export async function passverify(input, hash) { // Verify password against stored hash
-    return await verifyPassword(hash, input);
+    return await withScryptSlot(() => verifyPassword(hash, input));
 };
