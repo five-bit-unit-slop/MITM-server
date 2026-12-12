@@ -1,9 +1,5 @@
 # MITM Server
 
-> There is no endpoint for creating devices or sensors (yet)
-
-> provision-device
-
 Cloudflare Worker acting as the central backend between the Pico W, DMZ Gateway and Tkinter application.
 
 ## Services
@@ -25,6 +21,8 @@ D1 handles authentication, while TiDB stores application data.
 | `/auth` | ANY | Returns available auth routes |
 | `/api/sensor-data` | POST | Receives measurements and alerts |
 | `/api/get-data` | POST | Reads measurements and alerts |
+| `/api/provision-device` | POST | Creates a device and its sensors |
+| `/api/update-device` | POST | Updates a device and upserts its sensors |
 | `/legacy/*` | ANY | Returns 404 |
 
 ## Authentication
@@ -33,6 +31,7 @@ The server uses custom bearer tokens instead of JWTs.
 
 - `5bus_u_` for user sessions.
 - `5bus_h_` for gateway authentication.
+- User sessions expire after one hour. Hub tokens are long-lived in the current implementation: `expires_at` is not set and no revoke or rotate endpoint exists yet.
 - Tokens contain 32 random bytes (256-bit entropy).
 - Only SHA-256 hashes are stored in D1.
 - Raw tokens are returned only once.
@@ -82,6 +81,43 @@ Authorization: Bearer 5bus_u_...
 ```
 
 The server creates a gateway in D1 and TiDB and returns its `gateway_id` and hub token. Each user can have at most **3 active gateways**; further attempts return `403`.
+
+## Device provisioning
+
+Devices and sensors are created with a hub token, so a gateway can only provision its own devices.
+
+### Register a device
+
+`POST /api/provision-device`
+
+```json
+{
+    "device": { "id": "pico-001" },
+    "sensors": {
+        "1": { "sensor": "light", "type": "ldr", "unit": "raw" },
+        "2": { "sensor": "draaiknop", "type": "potentiometer", "unit": "raw" }
+    }
+}
+```
+
+Returns the new `device_id` and the sensor ids.
+
+### Update a device
+
+`POST /api/update-device`
+
+`device.id` selects the device. `name` and `is_active` are optional, sensors are upserted on `device_id + name`:
+
+```json
+{
+    "device": { "id": "pico-001", "name": "pico-basement", "is_active": true },
+    "sensors": {
+        "1": { "sensor": "draaiknop", "type": "potentiometer", "unit": "raw", "is_active": false }
+    }
+}
+```
+
+Set `is_active` to `false` on a sensor to disable it without deleting it. Returns the `device_id` and updated sensor ids; an unknown device returns `404`.
 
 ## Sending and Receiving Data
 
@@ -163,17 +199,15 @@ Stored in KV (`SETTINGS`). Only the value `true` enables a feature.
 
 ## Rate limiting
 
-The Worker uses the `AUTH_LIMIT` rate-limiting binding from `wrangler.jsonc` on the authentication endpoints:
+The Worker uses the `GLOBAL_LIMIT` rate-limiting binding from `wrangler.jsonc` on all routes:
 
-| Endpoint | Limit |
+| Property | Value |
 |---|---|
-| `POST /auth/login/user` | 60 requests / 60 s |
-| `POST /auth/login/hub` | 60 requests / 60 s |
-| `POST /auth/register` | 60 requests / 60 s |
+| Limit | 60 requests / 60 s |
+| Key | Client IP (`CF-Connecting-IP`) |
+| Response over limit | `429` with `Retry-After: 60` |
 
-The key is `CF-Connecting-IP:pathname`, so each client IP gets its own allowance per endpoint. Requests over the limit return `429` with `Retry-After: 60`.
-
-Counters are per Cloudflare location and approximate (eventually consistent), not a strict global limit.
+The key is the client IP, so each client gets its own allowance. Counters are per Cloudflare location and approximate (eventually consistent), not a strict global limit. If the rate-limit binding is unavailable, the Worker returns `503`.
 
 ## Database
 
@@ -214,7 +248,7 @@ A code is valid while `used_at IS NULL` and `is_active = 1`. Registration requir
 - Invalid login attempts return a generic error.
 - User and gateway tokens are validated on API requests.
 - Sensor payloads are validated before any write and stored in one transaction.
-- Auth endpoints are rate limited via the `AUTH_LIMIT` binding.
+- All routes are rate limited via the `GLOBAL_LIMIT` binding.
 - Cloudflare enforces HTTPS.
 - Hyperdrive connects to TiDB using TLS.
 

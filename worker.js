@@ -3,6 +3,7 @@ import { env } from "cloudflare:workers";
 import { httpServerHandler } from "cloudflare:node";
 import { data_to_sql } from "./communication/recieve.js";
 import { sql_to_data } from "./communication/send.js";
+import { provisionDevice, updateDevice } from "./communication/provision.js";
 import { authLoginApp, authLoginHub, authRegister } from "./local/auth.ts";
 import { hyperdriveConnectionTest } from "./communication/health.ts"
 
@@ -89,6 +90,40 @@ const server = http.createServer(async (req, res) => {
             } else {
                 try {
                     await sql_to_data(req,res,env);
+                    return;
+                } catch {
+                    res.writeHead(500, {"Content-Type": "application/json"});
+                    res.end(JSON.stringify({error: "Internal server error"}));
+                    return;
+                };
+            }
+        }
+
+        if (path === "/api/provision-device") {
+            if (req.method !== "POST") {
+                res.writeHead(405, {"Content-Type": "application/json"});
+                res.end(JSON.stringify({error:"Wrong methode dipshit :)"}));
+                return;
+            } else {
+                try {
+                    await provisionDevice(req,res,env);
+                    return;
+                } catch {
+                    res.writeHead(500, {"Content-Type": "application/json"});
+                    res.end(JSON.stringify({error: "Internal server error"}));
+                    return;
+                };
+            }
+        }
+
+        if (path === "/api/update-device") {
+            if (req.method !== "POST") {
+                res.writeHead(405, {"Content-Type": "application/json"});
+                res.end(JSON.stringify({error:"Wrong methode dipshit :)"}));
+                return;
+            } else {
+                try {
+                    await updateDevice(req,res,env);
                     return;
                 } catch {
                     res.writeHead(500, {"Content-Type": "application/json"});
