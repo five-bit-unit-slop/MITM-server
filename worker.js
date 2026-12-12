@@ -11,7 +11,13 @@ const server = http.createServer(async (req, res) => {
         const url = new URL(req.url ?? "/", "https://mitm.local");
         const path = url.pathname;
 
-        if (path === "/health") { // later uitbreiden naar testen verbinding met sql function
+        if (path.includes("//") || path !== path.trim()) { //holy security patch ngl
+            res.writeHead(400, { "Content-Type": "application/json" });
+            res.end(JSON.stringify({ error: "Invalid request path." }));
+            return;
+        }
+
+        if (path === "/health") {
             if (req.method !== "GET") {
                 res.writeHead(405, { "Content-Type": "application/json" });
                 res.end(JSON.stringify({ status: "Wrong methode you dumb fuck XD" }));
@@ -113,45 +119,17 @@ const server = http.createServer(async (req, res) => {
 const nodeHandler = httpServerHandler(server);
 
 // Rate limiting: https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/
-const RATE_LIMITS = new Map([
-    ["/auth/login/user", { ip: "AUTH_LIMIT" }],
-    ["/auth/login/hub", { ip: "AUTH_LIMIT" }],
-    ["/auth/register", { ip: "AUTH_LIMIT" }],
-    ["/api/sensor-data", { ip: "API_LIMIT", token: "API_LIMIT" }],
-    ["/api/get-data", { ip: "API_LIMIT", token: "API_LIMIT" }],
-    ["/health", { ip: "API_LIMIT" }]
-]);
 
-async function tokenKey(request) {
-    const authHeader = request.headers.get("Authorization");
-
-    if (!authHeader || !authHeader.startsWith("Bearer ")) {
-        return null;
-    }
-
-    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(authHeader.slice(7)));
-
-    return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
-}
-
-async function allow(env, pathname, request, rules) {
+async function allow(env, request) {
     const clientIp = request.headers.get("CF-Connecting-IP") ?? "unknown";
-    const checks = [[rules.ip, `ip:${clientIp}:${pathname}`]];
-
-    if (rules.token) {
-        const token = await tokenKey(request);
-
-        if (token) {
-            checks.push([rules.token, `token:${token}:${pathname}`]);
-        }
-    }
+    const checks = [["GLOBAL_LIMIT", `ip:${clientIp}`]];
 
     for (const [binding, key] of checks) {
         const limiter = env[binding];
 
         if (!limiter) {
             console.error(`Rate limit binding ${binding} is unavailable.`);
-            continue;
+            return null;
         }
 
         try {
@@ -162,6 +140,7 @@ async function allow(env, pathname, request, rules) {
             }
         } catch (error) {
             console.error(`Rate limit binding ${binding} failed.`, error);
+            return null;
         }
     }
 
@@ -178,12 +157,24 @@ function tooManyRequests() {
     });
 }
 
+function rateLimitUnavailable() {
+    return new Response(JSON.stringify({ error: "Rate limiting is temporarily unavailable." }), {
+        status: 503,
+        headers: {
+            "Content-Type": "application/json"
+        }
+    });
+}
+
 export default {
     async fetch(request, env, ctx) {
-        const { pathname } = new URL(request.url);
-        const rules = RATE_LIMITS.get(pathname);
+        const allowed = await allow(env, request);
 
-        if (rules && !(await allow(env, pathname, request, rules))) {
+        if (allowed === null) {
+            return rateLimitUnavailable();
+        }
+
+        if (!allowed) {
             return tooManyRequests();
         }
 
