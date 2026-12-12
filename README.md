@@ -1,11 +1,11 @@
 # MITM Server
 
-Cloudflare Worker acting as the central backend between the Pico W, DMZ Gateway and Tkinter application.
+Cloudflare Worker acting as the central backend between the Pico W, DMZ hub and Tkinter application.
 
 ## Services
 
 - **Hyperdrive:** Connects to TiDB Cloud (PostgreSQL). Stores gateways, devices, sensors, measurements and alerts.
-- **D1:** Stores users, sessions, gateway credentials and activation codes.
+- **D1:** Stores users, sessions, hub credentials and activation codes.
 - **KV:** Stores runtime settings and feature flags.
 
 D1 handles authentication, while TiDB stores application data.
@@ -17,7 +17,7 @@ D1 handles authentication, while TiDB stores application data.
 | `/health` | GET | Checks D1 and TiDB connectivity |
 | `/auth/register` | POST | Creates a user account |
 | `/auth/login/user` | POST | Logs in a user |
-| `/auth/login/hub` | POST | Registers a gateway |
+| `/auth/login/hub` | POST | Registers a hub |
 | `/auth` | ANY | Returns available auth routes |
 | `/api/sensor-data` | POST | Receives measurements and alerts |
 | `/api/get-data` | POST | Reads measurements and alerts |
@@ -30,10 +30,10 @@ D1 handles authentication, while TiDB stores application data.
 The server uses custom bearer tokens instead of JWTs.
 
 - `5bus_u_` for user sessions.
-- `5bus_h_` for gateway authentication.
+- `5bus_h_` for hub authentication.
 - User sessions expire after one hour. Hub tokens are long-lived in the current implementation: `expires_at` is not set and no revoke or rotate endpoint exists yet.
 - Tokens contain 32 random bytes (256-bit entropy).
-- Only SHA-256 hashes are stored in D1.
+- Only SHA-256 hashes are stored: user sessions in D1, hub tokens in D1 and TiDB.
 - Raw tokens are returned only once.
 
 Passwords are hashed using scrypt through `@better-auth/utils/password`.
@@ -72,7 +72,7 @@ Returns a user token and its expiry:
 }
 ```
 
-### Gateway registration
+### Hub registration
 
 Send a POST request to `/auth/login/hub` with a valid user token:
 
@@ -80,11 +80,11 @@ Send a POST request to `/auth/login/hub` with a valid user token:
 Authorization: Bearer 5bus_u_...
 ```
 
-The server creates a gateway in D1 and TiDB and returns its `gateway_id` and hub token. Each user can have at most **3 active gateways**; further attempts return `403`.
+The server creates a hub in D1 and TiDB and returns its `gateway_id` and hub token. Each user can have at most **3 active hubs**; further attempts return `403`.
 
 ## Device provisioning
 
-Devices and sensors are created with a hub token, so a gateway can only provision its own devices.
+Devices and sensors are created with a hub token, so a hub can only provision its own devices.
 
 ### Register a device
 
@@ -134,14 +134,14 @@ Authorization: Bearer 5bus_h_...
 Content-Type: application/json
 ```
 
-The server validates the gateway and stores incoming measurements or alerts in TiDB.
+The server validates the hub and stores incoming measurements or alerts in TiDB.
 
 Example measurement:
 
 ```json
 {
     "version": "1.0",
-    "request_id": "req-1",
+    "request_id": "6f1c2a9e-3b7d-4c1a-9e2f-8a4d5b6c7e8f",
     "timestamp": "2026-12-02T12:00:00Z",
     "device": { "id": "pico-001" },
     "action": "sensor.measurement",
@@ -158,7 +158,7 @@ Rules:
 - `payloads` must be an object with 1 to 100 entries. Arrays are rejected.
 - `value` must be a JSON number. The firmware has to send `32768`, not `"32768"`; strings are rejected, not converted.
 - `timestamp` must be ISO-8601.
-- Maximum lengths: `request_id` 64, `device.id` 128, `sensor` 64, `unit` 16, `alert_type` 64, `description` 2000.
+- Maximum lengths: `request_id` 64, `device.id` 128, `sensor` 64, `unit` 16, `alert_type` 64, `description` 2000. The `measurements.request_id` column is `UUID`, so send a UUID v4; other strings fail on insert.
 - Request bodies are capped at 64 KB.
 
 Every payload is validated before the first database write, and the writes run in one transaction.
@@ -167,7 +167,7 @@ Every payload is validated before the first database write, and the writes run i
 |---|---|
 | `200` | Stored, or duplicate skipped |
 | `400` | Malformed body or field |
-| `403` | Gateway inactive or unknown |
+| `403` | Hub inactive or unknown |
 | `404` | Device or sensor unknown |
 | `413` | Body over 64 KB |
 | `422` | Unit mismatch or invalid severity |
@@ -246,7 +246,7 @@ A code is valid while `used_at IS NULL` and `is_active = 1`. Registration requir
 - Tokens use 256-bit random entropy.
 - Only token hashes are stored.
 - Invalid login attempts return a generic error.
-- User and gateway tokens are validated on API requests.
+- User and hub tokens are validated on API requests.
 - Sensor payloads are validated before any write and stored in one transaction.
 - All routes are rate limited via the `GLOBAL_LIMIT` binding.
 - Cloudflare enforces HTTPS.
@@ -254,4 +254,4 @@ A code is valid while `used_at IS NULL` and `is_active = 1`. Registration requir
 
 Open hardening work is tracked in [`documentation/SECURITY_CHECKLIST.md`](./documentation/SECURITY_CHECKLIST.md).
 
-**Known limitation:** The Pico W currently sends data over UDP without TLS.
+**Known limitation:** The Pico W currently sends data over UDP without TLS. The DMZ queues that data in SQLite and forwards it to the Worker with a hub token.
