@@ -79,16 +79,16 @@ export async function provisionDevice(req,res,env) {
         await client.query("BEGIN");
 
         const device = await client.query(
-            "INSERT INTO devices (gateway_id, name) VALUES ($1, $2) RETURNING id",
-            [loginData.gateway_id, reqData.device.id]
+            "INSERT INTO devices (id, gateway_id, name) VALUES ($1, $2, $3) RETURNING id", // db heeft geen default voor id
+            [crypto.randomUUID(), loginData.gateway_id, reqData.device.id]
         );
 
         const sensors = {};
 
         for (const payload of Object.values(reqData.sensors)) {
             const sensor = await client.query(
-                "INSERT INTO sensors (device_id, name, sensor_type, unit) VALUES ($1, $2, $3, $4) RETURNING id",
-                [device.rows[0].id, payload.sensor, payload.type, payload.unit]
+                "INSERT INTO sensors (id, device_id, name, sensor_type, unit) VALUES ($1, $2, $3, $4, $5) RETURNING id",
+                [crypto.randomUUID(), device.rows[0].id, payload.sensor, payload.type, payload.unit]
             );
 
             sensors[payload.sensor] = sensor.rows[0].id;
@@ -223,16 +223,24 @@ export async function updateDevice(req,res,env) {
         const sensors = {};
 
         for (const payload of Object.values(reqData.sensors ?? {})) {
-            const sensor = await client.query(
-                `INSERT INTO sensors (device_id, name, sensor_type, unit, is_active)
-                VALUES ($1, $2, $3, $4, $5)
-                ON CONFLICT (device_id, name) DO UPDATE SET
-                    sensor_type = EXCLUDED.sensor_type,
-                    unit = EXCLUDED.unit,
-                    is_active = EXCLUDED.is_active
-                RETURNING id`,
-                [device.rows[0].id, payload.sensor, payload.type, payload.unit, payload.is_active ?? true]
+            const existing = await client.query(
+                "SELECT id FROM sensors WHERE device_id = $1 AND name = $2",
+                [device.rows[0].id, payload.sensor]
             );
+
+            let sensor;
+
+            if (existing.rows.length > 0) {
+                sensor = await client.query(
+                    "UPDATE sensors SET sensor_type = $1, unit = $2, is_active = $3 WHERE id = $4 RETURNING id",
+                    [payload.type, payload.unit, payload.is_active ?? true, existing.rows[0].id]
+                );
+            } else {
+                sensor = await client.query(
+                    "INSERT INTO sensors (id, device_id, name, sensor_type, unit, is_active) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id",
+                    [crypto.randomUUID(), device.rows[0].id, payload.sensor, payload.type, payload.unit, payload.is_active ?? true]
+                );
+            }
 
             sensors[payload.sensor] = sensor.rows[0].id;
         }
