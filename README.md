@@ -21,6 +21,7 @@ D1 handles authentication, while TiDB stores application data.
 | `/auth` | ANY | Returns available auth routes |
 | `/api/sensor-data` | POST | Receives measurements and alerts |
 | `/api/get-data` | POST | Reads measurements and alerts |
+| `/api/inventory` | GET | Lists the user's hubs, devices and sensors |
 | `/api/provision-device` | POST | Creates a device and its sensors |
 | `/api/update-device` | POST | Updates a device and upserts its sensors |
 | `/legacy/*` | ANY | Returns 404 |
@@ -185,6 +186,18 @@ Content-Type: application/json
 ```
 
 The server validates the user session and returns the requested measurements or alerts.
+
+### Get inventory
+
+`GET /api/inventory`
+
+Requires a valid user token, no body:
+
+```http
+Authorization: Bearer 5bus_u_...
+```
+
+Returns every active hub of the user with its devices and sensors, including `last_seen_at` to see which hubs are actually reporting. Returns `gateways: []` when the user has no hubs yet. Hub tokens are never returned.
 
 ## Feature Flags
 
