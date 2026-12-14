@@ -1,7 +1,8 @@
 User-agent: *
 Allow: /
-Disallow: /api/
-Disallow: /auth/
-Disallow: /legacy/
+Disallow: /api
+Disallow: /auth
+Disallow: /health
+Disallow: /legacy
 
 Sitemap: https://mitm-server.5bus.workers.dev/sitemap.xml
