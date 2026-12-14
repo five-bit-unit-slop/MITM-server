@@ -1,0 +1,737 @@
+/*
+	AEGIS theme for Hyperspace
+	Official palette:
+		Dark blue:  #0B1020
+		Light blue: #7C9DFF
+		White:      #F2F4F8
+*/
+
+:root {
+	--aegis-bg: #0B1020;
+	--aegis-accent: #7C9DFF;
+	--aegis-fg: #F2F4F8;
+	--aegis-fg-muted: rgba(242, 244, 248, 0.74);
+	--aegis-fg-soft: rgba(242, 244, 248, 0.55);
+	--aegis-line: rgba(124, 157, 255, 0.22);
+	--aegis-line-strong: rgba(124, 157, 255, 0.45);
+	--aegis-surface: rgba(124, 157, 255, 0.055);
+	--aegis-surface-strong: rgba(124, 157, 255, 0.10);
+	--aegis-glass: rgba(11, 16, 32, 0.92);
+}
+
+/* Base */
+
+	html {
+		background: var(--aegis-bg);
+	}
+
+	body {
+		background: var(--aegis-bg);
+	}
+
+	body, input, select, textarea {
+		color: var(--aegis-fg-muted);
+	}
+
+	::selection {
+		background: var(--aegis-accent);
+		color: var(--aegis-bg);
+	}
+
+	:focus-visible {
+		outline: solid 2px var(--aegis-accent);
+		outline-offset: 3px;
+	}
+
+	a {
+		border-bottom-color: var(--aegis-line-strong);
+		color: var(--aegis-accent);
+	}
+
+		a:hover {
+			color: var(--aegis-fg);
+		}
+
+	strong, b {
+		color: var(--aegis-fg);
+	}
+
+	h1, h2, h3, h4, h5, h6 {
+		color: var(--aegis-fg);
+	}
+
+	h1.major:after {
+		background-image: -moz-linear-gradient(to right, var(--aegis-accent), rgba(124, 157, 255, 0.22));
+		background-image: -webkit-linear-gradient(to right, var(--aegis-accent), rgba(124, 157, 255, 0.22));
+		background-image: -ms-linear-gradient(to right, var(--aegis-accent), rgba(124, 157, 255, 0.22));
+		background-image: linear-gradient(to right, var(--aegis-accent), rgba(124, 157, 255, 0.22));
+	}
+
+	blockquote {
+		border-left-color: var(--aegis-line);
+	}
+
+	code {
+		background: var(--aegis-surface);
+		border-color: var(--aegis-line);
+		color: var(--aegis-fg);
+	}
+
+	hr {
+		border-bottom-color: var(--aegis-line);
+	}
+
+	.box {
+		background: var(--aegis-surface);
+		border-color: var(--aegis-line);
+	}
+
+/* Buttons */
+
+	input[type="submit"],
+	input[type="reset"],
+	input[type="button"],
+	button,
+	.button {
+		border-color: var(--aegis-line-strong) !important;
+		color: var(--aegis-fg) !important;
+	}
+
+		input[type="submit"]:after,
+		input[type="reset"]:after,
+		input[type="button"]:after,
+		button:after,
+		.button:after {
+			background: var(--aegis-accent);
+		}
+
+		input[type="submit"].primary,
+		input[type="reset"].primary,
+		input[type="button"].primary,
+		button.primary,
+		.button.primary {
+			background-color: var(--aegis-accent);
+			border-color: var(--aegis-accent) !important;
+			color: var(--aegis-bg) !important;
+		}
+
+		input[type="submit"]:hover,
+		input[type="reset"]:hover,
+		input[type="button"]:hover,
+		button:hover,
+		.button:hover {
+			border-color: var(--aegis-accent) !important;
+		}
+
+			input[type="submit"].primary:hover,
+			input[type="reset"].primary:hover,
+			input[type="button"].primary:hover,
+			button.primary:hover,
+			.button.primary:hover {
+				background-color: var(--aegis-fg);
+				border-color: var(--aegis-fg) !important;
+			}
+
+			input[type="submit"]:hover:active,
+			input[type="reset"]:hover:active,
+			input[type="button"]:hover:active,
+			button:hover:active,
+			.button:hover:active {
+				border-color: var(--aegis-fg) !important;
+			}
+
+/* Features */
+
+	.features {
+		background: var(--aegis-surface);
+		border-color: var(--aegis-line);
+	}
+
+		.features section {
+			border-top-color: var(--aegis-line);
+		}
+
+		.features section:nth-child(2n) {
+			border-left-color: var(--aegis-line);
+		}
+
+/* SDG-badges gebruiken de officiële kleuren van de Duurzame Ontwikkelingsdoelen. */
+
+	.aegis-sdg-tags {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.85em;
+		list-style: none;
+		margin: 1.25em 0 1.5em 0;
+		padding: 0;
+	}
+
+		.aegis-sdg-tags li {
+			border-radius: 0.35em;
+			color: var(--aegis-bg);
+			font-size: 0.8em;
+			font-weight: 700;
+			letter-spacing: 0.07em;
+			line-height: 1;
+			text-transform: uppercase;
+			transition: filter 0.2s ease;
+		}
+
+			.aegis-sdg-tags li a {
+				border-bottom: 0;
+				color: inherit;
+				display: block;
+				padding: 0.7em 0.9em;
+			}
+
+			.aegis-sdg-tags li a:hover {
+				border-bottom: 0;
+				color: inherit;
+			}
+
+			.aegis-sdg-tags li:hover {
+				filter: brightness(1.08);
+			}
+
+		.aegis-sdg-tags li.aegis-sdg-9 {
+			background: #FD6925;
+		}
+
+		.aegis-sdg-tags li.aegis-sdg-11 {
+			background: #FD9D24;
+		}
+
+		.aegis-sdg-tags li.aegis-sdg-16 {
+			background: #00689D;
+			color: var(--aegis-fg);
+		}
+
+/* Forms */
+
+	label {
+		color: var(--aegis-fg);
+	}
+
+	input[type="text"],
+	input[type="password"],
+	input[type="email"],
+	input[type="tel"],
+	select,
+	textarea {
+		background: var(--aegis-surface);
+		border-color: var(--aegis-line);
+	}
+
+		input[type="text"]:focus,
+		input[type="password"]:focus,
+		input[type="email"]:focus,
+		input[type="tel"]:focus,
+		select:focus,
+		textarea:focus {
+			border-color: var(--aegis-accent);
+			box-shadow: 0 0 0 1px var(--aegis-accent);
+		}
+
+	select option {
+		background: var(--aegis-bg);
+		color: var(--aegis-fg);
+	}
+
+	input[type="radio"] + label {
+		color: var(--aegis-fg-muted);
+	}
+
+	input[type="radio"] + label:before {
+		background: var(--aegis-surface);
+		border-color: var(--aegis-line);
+	}
+
+	input[type="radio"]:checked + label:before {
+		background: var(--aegis-accent);
+		border-color: var(--aegis-accent);
+		color: var(--aegis-bg);
+	}
+
+	input[type="radio"]:focus + label:before {
+		border-color: var(--aegis-accent);
+		box-shadow: 0 0 0 1px var(--aegis-accent);
+	}
+
+	::-webkit-input-placeholder {
+		color: var(--aegis-fg-soft) !important;
+	}
+
+	:-moz-placeholder {
+		color: var(--aegis-fg-soft) !important;
+	}
+
+	::-moz-placeholder {
+		color: var(--aegis-fg-soft) !important;
+	}
+
+	:-ms-input-placeholder {
+		color: var(--aegis-fg-soft) !important;
+	}
+
+/* Icons */
+
+	.icon.major {
+		background: var(--aegis-surface-strong);
+		border: solid 1px var(--aegis-line);
+		color: var(--aegis-accent);
+	}
+
+		.wrapper .icon.major:before {
+			color: var(--aegis-accent) !important;
+		}
+
+/* Lists */
+
+	ul.alt li {
+		border-top-color: var(--aegis-line);
+	}
+
+	ul.menu > li {
+		border-left-color: var(--aegis-line);
+	}
+
+/* Section headers */
+
+	header p {
+		color: var(--aegis-fg-soft);
+	}
+
+/* Split */
+
+	.split > :nth-child(2n - 1) {
+		border-right-color: var(--aegis-line);
+	}
+
+	.split > * {
+		border-top-color: var(--aegis-line);
+	}
+
+/* Spotlights */
+
+	.spotlights > section:nth-child(2) {
+		background-color: var(--aegis-surface);
+	}
+
+	.spotlights > section:nth-child(3) {
+		background-color: var(--aegis-surface-strong);
+	}
+
+	.spotlights > section > .image {
+		overflow: hidden;
+	}
+
+		.spotlights > section > .image img {
+			-webkit-filter: grayscale(0.7) brightness(0.5) contrast(1.05);
+			filter: grayscale(0.7) brightness(0.5) contrast(1.05);
+		}
+
+		.spotlights > section > .image:after {
+			background: -moz-linear-gradient(top, rgba(11, 16, 32, 0.42), rgba(11, 16, 32, 0.72));
+			background: -webkit-linear-gradient(top, rgba(11, 16, 32, 0.42), rgba(11, 16, 32, 0.72));
+			background: -ms-linear-gradient(top, rgba(11, 16, 32, 0.42), rgba(11, 16, 32, 0.72));
+			background: linear-gradient(to bottom, rgba(11, 16, 32, 0.42), rgba(11, 16, 32, 0.72));
+			content: '';
+			display: block;
+			height: 100%;
+			left: 0;
+			pointer-events: none;
+			position: absolute;
+			top: 0;
+			width: 100%;
+		}
+
+		.spotlights > section > .image.aegis-photo:after {
+			background: -moz-linear-gradient(top, rgba(11, 16, 32, 0.55), rgba(11, 16, 32, 0.82));
+			background: -webkit-linear-gradient(top, rgba(11, 16, 32, 0.55), rgba(11, 16, 32, 0.82));
+			background: -ms-linear-gradient(top, rgba(11, 16, 32, 0.55), rgba(11, 16, 32, 0.82));
+			background: linear-gradient(to bottom, rgba(11, 16, 32, 0.55), rgba(11, 16, 32, 0.82));
+		}
+
+		.spotlights > section > .image.aegis-console {
+			background-color: var(--aegis-bg);
+			background-origin: content-box;
+			background-repeat: no-repeat;
+			background-size: contain;
+			box-shadow: inset 0 0 0 1px var(--aegis-line);
+			padding: 1.1em;
+		}
+
+		.spotlights > section > .image.aegis-console:after {
+			background: none;
+		}
+
+		.spotlights > section > .image.aegis-lockup {
+			background-color: var(--aegis-bg);
+			background-origin: content-box;
+			background-repeat: no-repeat;
+			background-size: contain;
+			box-shadow: inset 0 0 0 1px var(--aegis-line), inset 0 0 7em rgba(124, 157, 255, 0.10);
+			padding: 2.25em;
+		}
+
+		.spotlights > section > .image.aegis-lockup:after {
+			background: none;
+		}
+
+		@media screen and (max-width: 980px) {
+
+			.spotlights > section > .image.aegis-console,
+			.spotlights > section > .image.aegis-lockup {
+				height: min(100vw, 35em);
+			}
+
+		}
+
+		.spotlights > section > .image:before {
+			background: var(--aegis-glass);
+		}
+
+/* Tables */
+
+	table tbody tr {
+		border-color: var(--aegis-line);
+	}
+
+		table tbody tr:nth-child(2n + 1) {
+			background-color: var(--aegis-surface);
+		}
+
+	table th {
+		color: var(--aegis-fg);
+	}
+
+	table thead {
+		border-bottom-color: var(--aegis-line);
+	}
+
+	table tfoot {
+		border-top-color: var(--aegis-line);
+	}
+
+	table.alt tbody tr td {
+		border-color: var(--aegis-line);
+	}
+
+	table code {
+		background: transparent;
+		border: 0;
+		color: var(--aegis-accent);
+		padding: 0;
+		word-break: break-all;
+	}
+
+	.aegis-hash {
+		word-break: break-all;
+	}
+
+/* Wrappers */
+
+	.wrapper.alt,
+	.wrapper.style1,
+	.wrapper.style1-alt,
+	.wrapper.style2,
+	.wrapper.style2-alt,
+	.wrapper.style3,
+	.wrapper.style3-alt {
+		background-color: var(--aegis-bg);
+	}
+
+	#one {
+		border-bottom: solid 1px var(--aegis-line);
+		border-top: solid 1px var(--aegis-line);
+	}
+
+	#two {
+		background-color: var(--aegis-surface);
+	}
+
+	#three {
+		border-top: solid 1px var(--aegis-line);
+	}
+
+/* Header */
+
+	#header {
+		background-color: var(--aegis-bg);
+		border-bottom: solid 1px var(--aegis-line);
+	}
+
+		#header > .title {
+			color: var(--aegis-fg);
+		}
+
+		#header > nav > ul > li a {
+			color: var(--aegis-fg-soft);
+		}
+
+			#header > nav > ul > li a:hover {
+				color: var(--aegis-fg-muted);
+			}
+
+			#header > nav > ul > li a.active {
+				color: var(--aegis-accent);
+			}
+
+		@media screen and (max-width: 480px) {
+
+			#header > nav {
+				border-top-color: var(--aegis-line);
+			}
+
+		}
+
+/* Brand */
+
+	.aegis-brand {
+		-moz-align-items: center;
+		-webkit-align-items: center;
+		-ms-align-items: center;
+		align-items: center;
+		border: 0;
+		color: var(--aegis-fg);
+		display: -moz-inline-flex;
+		display: -webkit-inline-flex;
+		display: -ms-inline-flex;
+		display: inline-flex;
+		gap: 0.85em;
+		text-decoration: none;
+	}
+
+		.aegis-brand img {
+			display: block;
+			height: 2.25em;
+			width: 2.25em;
+		}
+
+		.aegis-brand-text {
+			display: -moz-flex;
+			display: -webkit-flex;
+			display: -ms-flex;
+			display: flex;
+			-moz-flex-direction: column;
+			-webkit-flex-direction: column;
+			-ms-flex-direction: column;
+			flex-direction: column;
+			gap: 0.4em;
+			line-height: 1;
+			text-align: left;
+		}
+
+		.aegis-wordmark {
+			color: var(--aegis-fg);
+			font-weight: bold;
+			letter-spacing: 0.28em;
+			line-height: 1;
+			white-space: nowrap;
+		}
+
+		.aegis-brand-sub {
+			color: var(--aegis-fg-soft);
+			font-size: 0.6em;
+			font-weight: bold;
+			letter-spacing: 0.18em;
+			line-height: 1;
+			text-transform: uppercase;
+			white-space: nowrap;
+		}
+
+	#header > .title.aegis-brand {
+		display: -moz-inline-flex;
+		display: -webkit-inline-flex;
+		display: -ms-inline-flex;
+		display: inline-flex;
+	}
+
+		#header > .title.aegis-brand .aegis-brand-sub {
+			display: none;
+		}
+
+	#sidebar > .inner > .aegis-sidebar-brand {
+		border-bottom: solid 1px var(--aegis-line);
+		margin: 0 0 2.25em 0;
+		padding: 0 0 1.75em 0;
+	}
+
+		#sidebar .aegis-brand {
+			display: -moz-flex;
+			display: -webkit-flex;
+			display: -ms-flex;
+			display: flex;
+			-moz-justify-content: flex-end;
+			-webkit-justify-content: flex-end;
+			-ms-justify-content: flex-end;
+			justify-content: flex-end;
+			text-align: right;
+		}
+
+		#sidebar .aegis-brand img {
+			height: 2.75em;
+			width: 2.75em;
+		}
+
+		#sidebar .aegis-brand-text {
+			text-align: right;
+		}
+
+		#sidebar .aegis-wordmark {
+			font-size: 1.35em;
+		}
+
+/* Footer */
+
+	#footer {
+		background-color: var(--aegis-bg);
+		border-top: solid 1px var(--aegis-line);
+	}
+
+		#footer > .inner a {
+			border-bottom-color: var(--aegis-line-strong);
+		}
+
+		#footer > .inner .menu {
+			color: var(--aegis-fg-soft);
+		}
+
+/* Sidebar */
+
+	#sidebar {
+		background: var(--aegis-bg);
+		border-right: solid 1px var(--aegis-line);
+	}
+
+		#sidebar nav a {
+			color: var(--aegis-fg-soft);
+		}
+
+			#sidebar nav a:before {
+				background: rgba(124, 157, 255, 0.16);
+			}
+
+			#sidebar nav a:after {
+				background-image: -moz-linear-gradient(to right, rgba(124, 157, 255, 0.24), var(--aegis-accent));
+				background-image: -webkit-linear-gradient(to right, rgba(124, 157, 255, 0.24), var(--aegis-accent));
+				background-image: -ms-linear-gradient(to right, rgba(124, 157, 255, 0.24), var(--aegis-accent));
+				background-image: linear-gradient(to right, rgba(124, 157, 255, 0.24), var(--aegis-accent));
+			}
+
+			#sidebar nav a:hover {
+				color: var(--aegis-fg-muted);
+			}
+
+			#sidebar nav a.active {
+				color: var(--aegis-fg);
+			}
+
+/* Intro */
+
+	#intro {
+		background-color: var(--aegis-bg);
+		background-image:
+			linear-gradient(rgba(124, 157, 255, 0.055) 1px, transparent 1px),
+			linear-gradient(90deg, rgba(124, 157, 255, 0.055) 1px, transparent 1px);
+		background-position: top right;
+		background-repeat: repeat;
+		background-size: 4.5em 4.5em;
+	}
+
+		#intro .aegis-hero-banner {
+			border: solid 1px var(--aegis-line);
+			line-height: 0;
+			margin: 0 0 2em 0;
+		}
+
+			#intro .aegis-hero-banner img {
+				display: block;
+				height: auto;
+				width: 100%;
+			}
+
+		#intro .aegis-kicker {
+			color: var(--aegis-accent);
+			display: block;
+			font-size: 0.7em;
+			font-weight: bold;
+			letter-spacing: 0.34em;
+			line-height: 1;
+			margin: 0 0 0.85em 0;
+			text-transform: uppercase;
+		}
+
+		#intro p {
+			max-width: 42em;
+		}
+
+		@media screen and (max-width: 736px) {
+
+			#intro .aegis-hero-banner {
+				margin-bottom: 1.5em;
+			}
+
+			#intro .actions {
+				flex-wrap: wrap;
+				gap: 1em 0;
+			}
+
+			#intro .aegis-kicker {
+				font-size: 0.6em;
+				letter-spacing: 0.26em;
+			}
+
+		}
+
+		@media screen and (max-width: 480px) {
+
+			#intro .actions {
+				gap: 0;
+			}
+
+		}
+
+/* Download page banner */
+
+	.aegis-banner-download {
+		border: solid 1px var(--aegis-line);
+		border-radius: 0;
+		display: block;
+		overflow: hidden;
+	}
+
+		.aegis-banner-download img {
+			border-radius: 0;
+			display: block;
+			height: auto;
+			width: 100%;
+		}
+
+	@media screen and (max-width: 736px) {
+
+		#main .actions {
+			flex-wrap: wrap;
+			gap: 1em 0;
+		}
+
+	}
+
+/* Responsive brand */
+
+	@media screen and (max-width: 1280px) {
+
+		#sidebar > .inner > .aegis-sidebar-brand {
+			display: none;
+		}
+
+	}
+
+	@media screen and (max-width: 480px) {
+
+		#header > .title.aegis-brand img {
+			height: 1.9em;
+			width: 1.9em;
+		}
+
+	}

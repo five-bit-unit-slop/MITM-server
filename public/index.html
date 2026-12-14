@@ -1,69 +1,218 @@
-<!DOCTYPE html>
-<html>
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>MITM server</title>
+<!DOCTYPE HTML>
+<!--
+	Hyperspace by HTML5 UP
+	html5up.net | @ajlkn
+	Free for personal and commercial use under the CCA 3.0 license (html5up.net/license)
+-->
+<html lang="nl">
+	<head>
+		<title>AEGIS | Slimme thuisbeveiliging</title>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no" />
+		<meta name="description" content="AEGIS is een beveiligingsproject voor slimme woningen dat ongewenste toegang via deuren en ramen detecteert, een alarm laat afgaan en gebeurtenissen registreert." />
+		<link rel="stylesheet" href="assets/css/main.css" />
+		<link rel="stylesheet" href="assets/css/aegis.css" />
+		<noscript><link rel="stylesheet" href="assets/css/noscript.css" /></noscript>
+	</head>
+	<body class="is-preload">
 
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Roboto&display=swap" rel="stylesheet">
+		<!-- Sidebar -->
+			<section id="sidebar">
+				<div class="inner">
+					<div class="aegis-sidebar-brand">
+						<a href="#intro" class="aegis-brand" aria-label="AEGIS startpagina">
+							<img src="assets/images/aegis-shield.svg" alt="" width="48" height="48" />
+							<span class="aegis-brand-text">
+								<span class="aegis-wordmark">AEGIS</span>
+								<span class="aegis-brand-sub">Slimme thuisbeveiliging</span>
+							</span>
+						</a>
+					</div>
+					<nav>
+						<ul>
+							<li><a href="#intro">Overzicht</a></li>
+							<li><a href="#one">Hoe het werkt</a></li>
+							<li><a href="#two">Kenmerken</a></li>
+							<li><a href="#three">Prototype</a></li>
+							<li><a href="download">Download</a></li>
+						</ul>
+					</nav>
+				</div>
+			</section>
 
-    <style>
-        html, body {
-            margin: 0;
-            height: 100%;
-            font-family: 'Roboto', Arial, Helvetica, sans-serif;
-        }
+		<!-- Wrapper -->
+			<div id="wrapper" role="main">
 
-        body {
-            background: url('image.png') center / cover no-repeat;
-            display: flex;
-            flex-direction: column;
-            justify-content: center;
-            align-items: center;
-            text-align: center;
-            color: #fff;
-            text-shadow: 0 2px 8px rgba(0, 0, 0, 0.7);
-        }
+				<!-- Intro -->
+					<section id="intro" class="wrapper style1 fullscreen fade-up">
+						<div class="inner">
+							<h1 class="aegis-hero-banner"><img src="assets/images/aegis-banner-two.png" alt="AEGIS-banner met de Engelse tekst 'A system to trust' en de logo's van Raspberry Pi, MITM en Cloudflare Workers" width="1920" height="600" /></h1>
+							<span class="aegis-kicker">Slimme thuisbeveiliging</span>
+							<p>AEGIS is een beveiligingsproject voor slimme woningen. Het systeem detecteert ongewenste toegang via deuren en ramen, laat een alarm afgaan en houdt bij wat er is gebeurd.</p>
+							<ul class="actions">
+								<li><a href="download" class="button primary large">Download AEGIS Desktop</a></li>
+								<li><a href="#one" class="button scrolly">Ontdek het systeem</a></li>
+							</ul>
+						</div>
+					</section>
 
-        h1, p {
-            width: fit-content;
-            max-width: 90%;
-            padding: 0.2em 0.45em;
-            background: rgba(0, 0, 0, 0.6);
-            border-radius: 0.25em;
-        }
+				<!-- One -->
+					<section id="one" class="wrapper style2 spotlights">
+						<section>
+							<a href="download" class="image aegis-photo"><img src="assets/images/aegis-sensor.jpg" alt="HC-SR501 PIR-bewegingssensor op een breadboard met jumperkabels" data-position="center center" /></a>
+							<div class="content">
+								<div class="inner">
+									<h2 lang="en">Sensors at the edge</h2>
+									<p>Een Pico W publiceert PIR-bewegings- en lichtmetingen via MQTT. De DMZ-hub vangt ze op en stuurt ze door naar de AEGIS Worker, waar sensorgegevens kunnen worden vastgelegd en bekeken.</p>
+									<ul class="actions">
+										<li><a href="download" class="button">Meer over het dashboard</a></li>
+									</ul>
+								</div>
+							</div>
+						</section>
+						<section>
+							<a href="download" class="image aegis-console"><img src="assets/images/aegis-dashboard.png" alt="Dashboard van AEGIS Desktop met de systeemstatus, deur- en raamstanden en de knop voor het gebeurtenissenlogboek" /></a>
+							<div class="content">
+								<div class="inner">
+									<h2 lang="en">A dashboard that makes sense</h2>
+									<p>AEGIS Desktop is een Python- en Tkinter-applicatie met een lokale aanmelding, een duidelijke schakelaar voor actief en inactief, en een gebeurtenissenlogboek. Het maakt de status van een woning in één oogopslag duidelijk.</p>
+									<ul class="actions">
+										<li><a href="download" class="button">Naar de download</a></li>
+									</ul>
+								</div>
+							</div>
+						</section>
+						<section>
+							<a href="download" class="image aegis-lockup"><img src="assets/images/aegis-shield-lock.svg" alt="Blauw AEGIS-schild met een wit slot" /></a>
+							<div class="content">
+								<div class="inner">
+									<h2 lang="en">Protected by design</h2>
+									<p>AEGIS slaat nooit een wachtwoord in platte tekst op. Bij de aanmelding op de desktop wordt voor elk wachtwoord een PBKDF2-HMAC-SHA256-hash berekend, met een salt van 16 bytes en 600.000 iteraties. Het resultaat wordt in constante tijd vergeleken. API-tokens worden als SHA-256-hashes bewaard, en de hub bereikt de Worker via HTTPS.</p>
+									<p>Camera's, gezichtsherkenning, automatische meldingen aan de politie en volledige huisautomatisering vallen buiten dit prototype.</p>
+									<ul class="actions">
+										<li><a href="download" class="button">Downloadgegevens</a></li>
+									</ul>
+								</div>
+							</div>
+						</section>
+					</section>
 
-        h1 {
-            margin: 0 0 0.5rem;
-            font-size: clamp(2rem, 5vw, 4rem);
-        }
+				<!-- Two -->
+					<section id="two" class="wrapper style3 fade-up">
+						<div class="inner">
+							<h2>Gebouwd rond de essentie</h2>
+							<p>AEGIS houdt het bereik bewust klein: toegang detecteren, alarm slaan en een spoor achterlaten. Op deze principes is het prototype gebouwd.</p>
+							<div class="features">
+								<section>
+									<span class="icon solid major fa-microchip"></span>
+									<h3>Sensordetectie</h3>
+									<p>Een Pico W leest PIR-bewegingssensoren en lichtsensoren en publiceert de gegevens via MQTT naar de lokale hub.</p>
+								</section>
+								<section>
+									<span class="icon solid major fa-network-wired"></span>
+									<h3>Hub centraal</h3>
+									<p>De Raspberry Pi in de DMZ regelt het koppelen van apparaten aan wifi en brengt sensorgegevens via HTTPS naar de AEGIS Worker.</p>
+								</section>
+								<section>
+									<span class="icon solid major fa-database"></span>
+									<h3>Centraal vastgelegd</h3>
+									<p>Metingen en meldingen worden via de Worker opgeslagen. D1 beheert identiteit en TiDB bevat de applicatiegegevens.</p>
+								</section>
+								<section>
+									<span class="icon solid major fa-desktop"></span>
+									<h3>Desktopdashboard</h3>
+									<p>AEGIS Desktop brengt aanmelding, systeemstatus, gesimuleerde openingen en het gebeurtenissenlogboek samen in één Tkinter-venster.</p>
+								</section>
+								<section>
+									<span class="icon solid major fa-key"></span>
+									<h3>Zorgvuldige toegang</h3>
+									<p>De aanmelding op de desktop gebruikt PBKDF2-HMAC-SHA256-hashes. API-tokens worden als SHA-256-hashes opgeslagen en bij elk verzoek gecontroleerd.</p>
+								</section>
+								<section>
+									<span class="icon solid major fa-globe"></span>
+									<h3>SDG 9, 11 en 16</h3>
+									<p>AEGIS draagt bij aan de Duurzame Ontwikkelingsdoelen 9 (industrie, innovatie en infrastructuur), 11 (duurzame steden en gemeenschappen) en 16 (vrede, justitie en sterke publieke diensten).</p>
+									<ul class="aegis-sdg-tags" aria-label="Duurzame Ontwikkelingsdoelen die AEGIS ondersteunt">
+										<li class="aegis-sdg-9"><a href="https://sdgs.un.org/goals/goal9" target="_blank" rel="noopener noreferrer" aria-label="SDG 9: Industrie, innovatie en infrastructuur op de officiële website van de Verenigde Naties (opent in een nieuw tabblad)">SDG 9</a></li>
+										<li class="aegis-sdg-11"><a href="https://sdgs.un.org/goals/goal11" target="_blank" rel="noopener noreferrer" aria-label="SDG 11: Duurzame steden en gemeenschappen op de officiële website van de Verenigde Naties (opent in een nieuw tabblad)">SDG 11</a></li>
+										<li class="aegis-sdg-16"><a href="https://sdgs.un.org/goals/goal16" target="_blank" rel="noopener noreferrer" aria-label="SDG 16: Vrede, justitie en sterke publieke diensten op de officiële website van de Verenigde Naties (opent in een nieuw tabblad)">SDG 16</a></li>
+									</ul>
+								</section>
+							</div>
+							<ul class="actions">
+								<li><a href="download" class="button">Download AEGIS Desktop</a></li>
+							</ul>
+						</div>
+					</section>
 
-        p {
-            margin: 0;
-            font-size: clamp(1rem, 2.5vw, 1.5rem);
-        }
+				<!-- Three -->
+					<section id="three" class="wrapper style1 fade-up">
+						<div class="inner">
+							<h2>Een werkend prototype met een maatschappelijk doel</h2>
+							<p>AEGIS is een schoolproject dat als werkend prototype is gebouwd. Het sensortraject en de backend bestaan al; het desktopdashboard is het volgende onderdeel dat wordt aangesloten. Zo laat het team zien hoe betaalbare technologie kan bijdragen aan SDG 9, 11 en 16.</p>
+							<div class="split style1">
+								<section>
+									<h3>Wat vandaag al werkt</h3>
+									<p>De Worker regelt registratie, aanmelding, het koppelen van hubs en apparaten, en het verwerken en uitlezen van sensorgegevens. De DMZ brengt de MQTT-gegevens van de Pico W naar de Worker. AEGIS Desktop biedt al een lokale aanmelding, simulatieknoppen en een gebeurtenissenlogboek.</p>
+									<ul class="actions">
+										<li><a href="download" class="button primary">Ga naar de download</a></li>
+									</ul>
+								</section>
+								<section>
+									<ul class="contact">
+										<li>
+											<h3>Project</h3>
+											<span>AEGIS Slimme thuisbeveiliging</span>
+										</li>
+										<li>
+											<h3>Status</h3>
+											<span>Werkend prototype</span>
+										</li>
+										<li>
+											<h3>Dashboard</h3>
+											<span>Python 3 + Tkinter</span>
+										</li>
+										<li>
+											<h3>Hub</h3>
+											<span>Raspberry Pi DMZ</span>
+										</li>
+										<li>
+											<h3>Backend</h3>
+											<span>Cloudflare Worker</span>
+										</li>
+										<li>
+											<h3>Data</h3>
+											<span>D1 + TiDB</span>
+										</li>
+										<li>
+											<h3>Bereik</h3>
+											<span>Inbraakdetectie voor één woning</span>
+										</li>
+									</ul>
+								</section>
+							</div>
+						</div>
+					</section>
 
-        iframe {
-            width: min(560px, 90vw);
-            aspect-ratio: 16 / 9;
-            height: auto;
-            border: 0;
-        }
-    </style>
-</head>
-<body>
-    <h1>There isn't much to this simple website…</h1>
-    <p>Maybe Ivar can make a nice drawing to display here? idk.</p>
-    <p>↓ Some music to enjoy :)</p>
+			</div>
 
-    <iframe
-        src="https://www.youtube.com/embed/-NqdYdxuHqg?si=PwM51BOlV15Cb51n&amp;controls=0"
-        title="YouTube video player"
-        allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-        referrerpolicy="strict-origin-when-cross-origin"
-        allowfullscreen>
-    </iframe>
-</body>
+		<!-- Footer -->
+			<footer id="footer" class="wrapper style1-alt">
+				<div class="inner">
+					<ul class="menu">
+						<li>&copy; 2026 AEGIS. Alle rechten voorbehouden.</li><li>Sjabloon: <a href="https://html5up.net/hyperspace">Hyperspace van HTML5 UP</a></li>
+					</ul>
+				</div>
+			</footer>
+
+		<!-- Scripts -->
+			<script src="assets/js/jquery.min.js"></script>
+			<script src="assets/js/jquery.scrollex.min.js"></script>
+			<script src="assets/js/jquery.scrolly.min.js"></script>
+			<script src="assets/js/browser.min.js"></script>
+			<script src="assets/js/breakpoints.min.js"></script>
+			<script src="assets/js/util.js"></script>
+			<script src="assets/js/main.js"></script>
+
+	</body>
 </html>
