@@ -1,0 +1,19 @@
+# Hyperspace template, modified for AEGIS
+public/index.html linguist-vendored
+public/download/index.html linguist-vendored
+public/LICENSE.txt linguist-vendored
+public/README.txt linguist-vendored
+
+# Hyperspace styles and source files
+public/assets/css/main.css linguist-vendored
+public/assets/css/noscript.css linguist-vendored
+public/assets/css/images/intro.svg linguist-vendored
+public/assets/sass/** linguist-vendored
+
+# Bundled third-party libraries and fonts
+public/assets/css/fontawesome-all.min.css linguist-vendored
+public/assets/js/** linguist-vendored
+public/assets/webfonts/** linguist-vendored
+
+# Template demo images
+public/images/pic*.jpg linguist-vendored
