@@ -268,3 +268,15 @@ A code is valid while `used_at IS NULL` and `is_active = 1`. Registration requir
 Open hardening work is tracked in [`documentation/SECURITY_CHECKLIST.md`](./documentation/SECURITY_CHECKLIST.md).
 
 **Known limitation:** The Pico W currently sends data over UDP without TLS. The DMZ queues that data in SQLite and forwards it to the Worker with a hub token.
+
+## Frontend origin and licensing
+
+The website in `public/` is based on
+[Hyperspace by HTML5 UP](https://html5up.net/hyperspace),
+licensed under
+[Creative Commons Attribution 3.0](https://creativecommons.org/licenses/by/3.0/).
+The template has been modified for AEGIS.
+
+The original license and credits are retained in `public/LICENSE.txt`
+and `public/README.txt`. Bundled libraries and fonts remain under their
+respective licenses.
