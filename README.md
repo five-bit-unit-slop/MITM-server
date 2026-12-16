@@ -85,11 +85,13 @@ The server creates a hub in D1 and TiDB and returns its `gateway_id` and hub tok
 
 ## Device provisioning
 
-Devices and sensors are created with a hub token, so a hub can only provision its own devices.
+Devices and sensors are created with a hub token, or with a user token plus the `gateway_id` of one of the user's own active hubs. A hub token can only provision devices for its own gateway.
 
 ### Register a device
 
 `POST /api/provision-device`
+
+With a hub token (`Authorization: Bearer 5bus_h_...`):
 
 ```json
 {
@@ -100,6 +102,21 @@ Devices and sensors are created with a hub token, so a hub can only provision it
     }
 }
 ```
+
+With a user token (`Authorization: Bearer 5bus_u_...`), add `gateway_id`:
+
+```json
+{
+    "gateway_id": "0f8fad5b-d9cb-469f-a165-70867728950e",
+    "device": { "id": "pico-001" },
+    "sensors": {
+        "1": { "sensor": "light", "type": "ldr", "unit": "raw" },
+        "2": { "sensor": "draaiknop", "type": "potentiometer", "unit": "raw" }
+    }
+}
+```
+
+The server checks that the gateway belongs to the user and is active. A missing `gateway_id` returns `400`; a gateway the user does not own returns `403`.
 
 Returns the new `device_id` and the sensor ids.
 
