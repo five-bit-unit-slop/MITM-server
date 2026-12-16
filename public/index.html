@@ -9,7 +9,7 @@
 		<title>AEGIS | Slimme thuisbeveiliging</title>
 		<meta charset="utf-8" />
 		<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no" />
-		<meta name="description" content="AEGIS is een beveiligingsproject voor slimme woningen dat ongewenste toegang via deuren en ramen detecteert, een alarm laat afgaan en gebeurtenissen registreert." />
+		<meta name="description" content="AEGIS is een prototype voor slimme thuisbeveiliging dat beweging en licht meet via een Pico W, gegevens via de DMZ naar een Cloudflare Worker stuurt en status, sensordata en gebeurtenissen toont in AEGIS Desktop." />
 		<link rel="stylesheet" href="assets/css/main.css" />
 		<link rel="stylesheet" href="assets/css/aegis.css" />
 		<noscript><link rel="stylesheet" href="assets/css/noscript.css" /></noscript>
@@ -48,7 +48,7 @@
 						<div class="inner">
 							<h1 class="aegis-hero-banner"><img src="assets/images/aegis-banner-two.png" alt="AEGIS-banner met de Engelse tekst 'A system to trust' en de logo's van Raspberry Pi, MITM en Cloudflare Workers" width="1920" height="600" /></h1>
 							<span class="aegis-kicker">Slimme thuisbeveiliging</span>
-							<p>AEGIS is een beveiligingsproject voor slimme woningen. Het systeem detecteert ongewenste toegang via deuren en ramen, laat een alarm afgaan en houdt bij wat er is gebeurd.</p>
+							<p>AEGIS is een beveiligingsproject voor slimme woningen. Het prototype meet beweging en licht via een Pico W, brengt de gegevens via de DMZ naar de Worker en maakt de status, sensordata en gesimuleerde deur-, raam- en alarmgebeurtenissen zichtbaar in AEGIS Desktop.</p>
 							<ul class="actions">
 								<li><a href="download" class="button primary large">Download AEGIS Desktop</a></li>
 								<li><a href="#one" class="button scrolly">Ontdek het systeem</a></li>
@@ -63,7 +63,7 @@
 							<div class="content">
 								<div class="inner">
 									<h2 lang="en">Sensors at the edge</h2>
-									<p>Een Pico W publiceert PIR-bewegings- en lichtmetingen via MQTT. De DMZ-hub vangt ze op en stuurt ze door naar de AEGIS Worker, waar sensorgegevens kunnen worden vastgelegd en bekeken.</p>
+									<p>Een Pico W publiceert PIR-bewegings- en lichtmetingen via MQTT. De DMZ-hub vangt ze op en stuurt ze door naar de AEGIS Worker, waar sensorgegevens worden vastgelegd en via de API kunnen worden uitgelezen.</p>
 									<ul class="actions">
 										<li><a href="download" class="button">Meer over het dashboard</a></li>
 									</ul>
@@ -75,7 +75,7 @@
 							<div class="content">
 								<div class="inner">
 									<h2 lang="en">A dashboard that makes sense</h2>
-									<p>AEGIS Desktop is een Python- en Tkinter-applicatie met een lokale aanmelding, een duidelijke schakelaar voor actief en inactief, en een gebeurtenissenlogboek. Het maakt de status van een woning in één oogopslag duidelijk.</p>
+									<p>AEGIS Desktop is een Python- en Tkinter-applicatie die aanmeldt via de AEGIS Worker, de onboarding van de DMZ-hub en de Pico W begeleidt, en het sensoroverzicht met de gemeten sensordata toont. Daarnaast biedt de app een duidelijke schakelaar voor actief en inactief en een gebeurtenissenlogboek. Het maakt de status van een woning in één oogopslag duidelijk.</p>
 									<ul class="actions">
 										<li><a href="download" class="button">Naar de download</a></li>
 									</ul>
@@ -87,8 +87,8 @@
 							<div class="content">
 								<div class="inner">
 									<h2 lang="en">Protected by design</h2>
-									<p>AEGIS slaat nooit een wachtwoord in platte tekst op. Bij de aanmelding op de desktop wordt voor elk wachtwoord een PBKDF2-HMAC-SHA256-hash berekend, met een salt van 16 bytes en 600.000 iteraties. Het resultaat wordt in constante tijd vergeleken. API-tokens worden als SHA-256-hashes bewaard, en de hub bereikt de Worker via HTTPS.</p>
-									<p>Camera's, gezichtsherkenning, automatische meldingen aan de politie en volledige huisautomatisering vallen buiten dit prototype.</p>
+									<p>AEGIS slaat nooit een wachtwoord in platte tekst op. Wachtwoorden worden op de Worker gehasht met scrypt; alleen de hash wordt bewaard. API-tokens zijn willekeurige tokens waarvan alleen een SHA-256-hash wordt opgeslagen. Elke aanvraag wordt gecontroleerd en rate-limited, en de hub bereikt de Worker via HTTPS.</p>
+									<p>De deur-, raam- en alarmknoppen in het dashboard zijn nog simulaties. Camera's, gezichtsherkenning, automatische meldingen aan de politie en volledige huisautomatisering vallen buiten dit prototype.</p>
 									<ul class="actions">
 										<li><a href="download" class="button">Downloadgegevens</a></li>
 									</ul>
@@ -106,12 +106,12 @@
 								<section>
 									<span class="icon solid major fa-microchip"></span>
 									<h3>Sensordetectie</h3>
-									<p>Een Pico W leest PIR-bewegingssensoren en lichtsensoren en publiceert de gegevens via MQTT naar de lokale hub.</p>
+									<p>Een Pico W leest PIR-bewegings- en lichtsensoren en publiceert de gegevens via MQTT op zijn eigen topic. De wifi-instellingen ontvangt hij via bluetooth-onboarding; de DMZ vindt hij automatisch via UDP.</p>
 								</section>
 								<section>
 									<span class="icon solid major fa-network-wired"></span>
 									<h3>Hub centraal</h3>
-									<p>De Raspberry Pi in de DMZ regelt het koppelen van apparaten aan wifi en brengt sensorgegevens via HTTPS naar de AEGIS Worker.</p>
+									<p>De Raspberry Pi in de DMZ ontvangt zijn configuratie via netwerk of bluetooth vanuit AEGIS Desktop, leest de MQTT-gegevens van een of meer Pico W's mee en stuurt ze via HTTPS naar de AEGIS Worker.</p>
 								</section>
 								<section>
 									<span class="icon solid major fa-database"></span>
@@ -121,12 +121,12 @@
 								<section>
 									<span class="icon solid major fa-desktop"></span>
 									<h3>Desktopdashboard</h3>
-									<p>AEGIS Desktop brengt aanmelding, systeemstatus, gesimuleerde openingen en het gebeurtenissenlogboek samen in één Tkinter-venster.</p>
+									<p>AEGIS Desktop brengt aanmelding via de Worker, onboarding van de DMZ-hub en de Pico W, het sensoroverzicht met sensordata, systeemstatus, gesimuleerde openingen en het gebeurtenissenlogboek samen in één Tkinter-venster.</p>
 								</section>
 								<section>
 									<span class="icon solid major fa-key"></span>
 									<h3>Zorgvuldige toegang</h3>
-									<p>De aanmelding op de desktop gebruikt PBKDF2-HMAC-SHA256-hashes. API-tokens worden als SHA-256-hashes opgeslagen en bij elk verzoek gecontroleerd.</p>
+									<p>De aanmelding op de desktop verloopt via de Worker, waar wachtwoorden met scrypt worden gehasht. API-tokens worden alleen als SHA-256-hash opgeslagen en bij elk verzoek gecontroleerd; aanvragen zijn rate-limited.</p>
 								</section>
 								<section>
 									<span class="icon solid major fa-globe"></span>
@@ -149,11 +149,11 @@
 					<section id="three" class="wrapper style1 fade-up">
 						<div class="inner">
 							<h2>Een werkend prototype met een maatschappelijk doel</h2>
-							<p>AEGIS is een schoolproject dat als werkend prototype is gebouwd. Het sensortraject en de backend bestaan al; het desktopdashboard is het volgende onderdeel dat wordt aangesloten. Zo laat het team zien hoe betaalbare technologie kan bijdragen aan SDG 9, 11 en 16.</p>
+							<p>AEGIS is een schoolproject dat als werkend prototype is gebouwd. Het sensortraject, de backend en het desktopdashboard zijn aan elkaar gekoppeld: van de Pico W via de DMZ naar de Worker en AEGIS Desktop. Zo laat het team zien hoe betaalbare technologie kan bijdragen aan SDG 9, 11 en 16.</p>
 							<div class="split style1">
 								<section>
 									<h3>Wat vandaag al werkt</h3>
-									<p>De Worker regelt registratie, aanmelding, het koppelen van hubs en apparaten, en het verwerken en uitlezen van sensorgegevens. De DMZ brengt de MQTT-gegevens van de Pico W naar de Worker. AEGIS Desktop biedt al een lokale aanmelding, simulatieknoppen en een gebeurtenissenlogboek.</p>
+									<p>De Worker regelt registratie met activatiecodes, aanmelding, het koppelen van hubs en apparaten, en het verwerken en uitlezen van sensorgegevens. De DMZ vangt de MQTT-gegevens van de Pico W op en stuurt ze via HTTPS naar de Worker. AEGIS Desktop logt in op de Worker, begeleidt de onboarding van de DMZ-hub en de Pico W via netwerk of bluetooth, en biedt een sensoroverzicht met sensordata, simulatieknoppen en een gebeurtenissenlogboek.</p>
 									<ul class="actions">
 										<li><a href="download" class="button primary">Ga naar de download</a></li>
 									</ul>
