@@ -5,6 +5,7 @@ import { data_to_sql } from "./communication/recieve.js";
 import { sql_to_data } from "./communication/send.js";
 import { getInventory } from "./communication/inventory.js";
 import { provisionDevice, updateDevice } from "./communication/provision.js";
+import { deleteItem } from "./communication/delete.js";
 import { authLoginApp, authLoginHub, authRegister } from "./local/auth.ts";
 import { hyperdriveConnectionTest } from "./communication/health.ts"
 
@@ -142,6 +143,23 @@ const server = http.createServer(async (req, res) => {
             } else {
                 try {
                     await updateDevice(req,res,env);
+                    return;
+                } catch {
+                    res.writeHead(500, {"Content-Type": "application/json"});
+                    res.end(JSON.stringify({error: "Internal server error"}));
+                    return;
+                };
+            }
+        }
+
+        if (path === "/api/delete") {
+            if (req.method !== "POST") {
+                res.writeHead(405, {"Content-Type": "application/json"});
+                res.end(JSON.stringify({error:"Wrong methode dipshit :)"}));
+                return;
+            } else {
+                try {
+                    await deleteItem(req,res,env);
                     return;
                 } catch {
                     res.writeHead(500, {"Content-Type": "application/json"});

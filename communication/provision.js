@@ -152,7 +152,7 @@ export async function updateDevice(req,res,env) {
 
     const token = authHeader.slice(7);
 
-    if (!/^5bus_h_[0-9a-f]{64}$/.test(token)) {
+    if (!/^5bus_[uh]_[0-9a-f]{64}$/.test(token)) { // user en hub mogen allebei updaten
         res.writeHead(401, {"Content-Type": "application/json"});
         res.end(JSON.stringify({auth: "Invalid bearer token."}));
         return;
@@ -219,6 +219,39 @@ export async function updateDevice(req,res,env) {
         }
     }
 
+    let gatewayId;
+
+    if (token.startsWith("5bus_u_")) { // user token mag alleen voor een eigen hub updaten
+        if (typeof reqData.gateway_id !== "string" || reqData.gateway_id.length === 0) {
+            res.writeHead(400, {"Content-Type": "application/json"});
+            res.end(JSON.stringify({error: "Invalid gateway id."}));
+            return;
+        }
+
+        let credentials;
+        try {
+            credentials = await env.smart_system_identity
+                .prepare("SELECT gateway_id FROM GatewayCredentials WHERE gateway_id = ? AND owner_user_id = ? AND is_active = 1 AND COALESCE(is_revoked, 0) = 0 LIMIT 1;")
+                .bind(reqData.gateway_id, loginData.user_id)
+                .first();
+        } catch (e) {
+            console.error("Device update: Gateway lookup failed:", e);
+            res.writeHead(500, {"Content-Type": "application/json"});
+            res.end(JSON.stringify({error: "Internal server error."}));
+            return;
+        }
+
+        if (!credentials) {
+            res.writeHead(403, {"Content-Type": "application/json"});
+            res.end(JSON.stringify({error: "Gateway does not belong to this user."}));
+            return;
+        }
+
+        gatewayId = credentials.gateway_id;
+    } else {
+        gatewayId = loginData.gateway_id;
+    }
+
     const client = new Client({connectionString: env.HYPERDRIVE.connectionString});
 
     try {
@@ -226,7 +259,7 @@ export async function updateDevice(req,res,env) {
 
         const gateway = await client.query(
             "SELECT id FROM gateways WHERE id = $1 AND is_active = TRUE",
-            [loginData.gateway_id]
+            [gatewayId]
         );
 
         if (gateway.rows.length === 0) {
@@ -237,7 +270,7 @@ export async function updateDevice(req,res,env) {
 
         const device = await client.query(
             "SELECT id FROM devices WHERE name = $1 AND gateway_id = $2",
-            [reqData.device.id, loginData.gateway_id]
+            [reqData.device.id, gatewayId]
         );
 
         if (device.rows.length === 0) {
